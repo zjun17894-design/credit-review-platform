@@ -1,0 +1,60 @@
+graph TD
+    subgraph "src/ - 应用源码"
+        main["main.py<br/>Streamlit 入口"]
+
+        subgraph "config/"
+            settings["settings.py<br/>ConfigLoader"]
+        end
+
+        subgraph "models/"
+            schemas["schemas.py<br/>LoanApplication<br/>AgentOutput<br/>CreditReviewState"]
+        end
+
+        subgraph "agents/ - Agent 层"
+            base["base.py<br/>BaseAgent(abstract)"]
+            supervisor["supervisor.py<br/>SupervisorAgent"]
+            agents_list["data_agent.py<br/>credit_agent.py<br/>risk_agent.py<br/>fraud_agent.py<br/>policy_agent.py<br/>decision_agent.py"]
+        end
+
+        subgraph "rag/"
+            vector_store["vector_store.py<br/>ChromaDB封装"]
+        end
+
+        subgraph "db/"
+            database["database.py<br/>SQLite连接/建表"]
+            repository["repository.py<br/>CRUD操作"]
+        end
+
+        subgraph "llm/"
+            client["client.py<br/>DeepSeek API调用"]
+        end
+
+        subgraph "logging/"
+            logger["logger.py<br/>Loguru配置+轨迹"]
+        end
+
+        subgraph "ui/"
+            form["form.py<br/>贷款表单组件"]
+            results["results.py<br/>结果展示组件"]
+        end
+    end
+
+    subgraph "config/"
+        app_conf["app_config.yaml<br/>LLM/路径/日志/Streamlit"]
+        scoring_conf["scoring.yaml<br/>权重/阈值/规则"]
+    end
+
+    %% 依赖关系
+    main --> form
+    main --> results
+    main --> supervisor
+    supervisor --> agents_list
+    agents_list --> base
+    agents_list --> settings
+    agents_list --> client
+    agents_list --> logger
+    policy_agent --> vector_store
+    supervisor --> repository
+    repository --> database
+    settings --> app_conf
+    settings --> scoring_conf

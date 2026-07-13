@@ -1,0 +1,35 @@
+graph LR
+    subgraph "审核流程"
+        START((用户提交表单))
+        START --> SG[SupervisorAgent<br/>_build_graph]
+        SG --> GRAPH[StateGraph.invoke]
+
+        GRAPH --> DN[data_node<br/>DataAgent.execute]
+        DN --> CN[credit_node<br/>CreditAgent.execute]
+        CN --> RN[risk_node<br/>RiskAgent.execute]
+        RN --> FN[fraud_node<br/>FraudAgent.execute]
+        FN --> PN[policy_node<br/>PolicyAgent.execute<br/>+ RAG检索]
+        PN --> DECN[decision_node<br/>DecisionAgent.execute<br/>纯规则汇总]
+        DECN --> DONE[Supervisor<br/>汇总结果]
+    end
+
+    subgraph "条件路由"
+        DIR{{"当前Agent<br/>status=error?"}}
+        DIR -- "是" --> MANUAL["manual_review<br/>跳过后续Agent"]
+        DIR -- "否" --> NEXT["路由到下一个Agent"]
+    end
+
+    subgraph "持久化"
+        DONE --> DB[(SQLite<br/>credit_review.db)]
+    end
+
+    subgraph "展示"
+        DB --> UI[Streamlit<br/>results.py]
+    end
+
+    %% 路由细节
+    DN --> DIR
+    CN --> DIR
+    RN --> DIR
+    FN --> DIR
+    PN --> DIR

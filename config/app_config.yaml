@@ -1,0 +1,38 @@
+# ============================================================
+# 多智能体信贷审核平台 — 通用配置
+# ============================================================
+
+app:
+  name: "多智能体信贷审核平台"
+  version: "0.1.0"
+
+llm:
+  provider: "deepseek"
+  model: "deepseek-chat"
+  temperature: 0.3           # 信贷审核需要低温度，减少随机性
+  max_tokens: 2048
+  retry:
+    max_retries: 3
+    base_delay: 1.0           # 指数退避起始秒数
+    max_delay: 30.0
+
+database:
+  path: "data/credit_review.db"
+
+chromadb:
+  persist_directory: "data/policy_vectors/"
+  collection_name: "loan_policies"
+  embedding_model: "BAAI/bge-small-zh-v1.5"
+
+streamlit:
+  page_title: "AI 信贷审核系统"
+  page_icon: "🏦"
+  layout: "wide"
+  initial_sidebar_state: "expanded"
+
+logging:
+  level: "INFO"
+  rotation: "7 days"
+  retention: "30 days"
+  agent_trace: true
+  console_output: true

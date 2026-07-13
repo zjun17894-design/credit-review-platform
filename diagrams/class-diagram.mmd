@@ -1,0 +1,90 @@
+classDiagram
+    class ConfigLoader {
+        +load_app_config() dict
+        +load_scoring_config() dict
+        +get_threshold(agent, rule) float
+    }
+
+    class BaseAgent {
+        #config dict
+        #llm LLMClient
+        #logger Logger
+        +execute(application) AgentOutput
+        #_validate_input() bool
+        #_apply_rules() dict
+        #_call_llm(score) str|None
+        #_build_output(score, text) AgentOutput
+    }
+
+    class DataAgent {
+        +_validate_input() bool
+        +_apply_rules() dict
+    }
+
+    class CreditAgent {
+        +_validate_input() bool
+        +_apply_rules() dict
+    }
+
+    class RiskAgent {
+        +_validate_input() bool
+        +_apply_rules() dict
+    }
+
+    class FraudAgent {
+        +_validate_input() bool
+        +_apply_rules() dict
+    }
+
+    class PolicyAgent {
+        +_validate_input() bool
+        +_apply_rules() dict
+    }
+
+    class DecisionAgent {
+        +_apply_rules() dict
+        +_call_llm(score) None
+    }
+
+    class SupervisorAgent {
+        -agents dict[str, BaseAgent]
+        -task_board dict
+        +run(application) CreditReviewState
+        -_build_graph() StateGraph
+        -_init_task_board() dict
+    }
+
+    class LLMClient {
+        +chat(messages, temp) str
+        +with_retry(messages) str
+    }
+
+    class VectorStore {
+        +add_policies(policies)
+        +search(query, k) list[str]
+    }
+
+    class DatabaseManager {
+        +init_db()
+        +save_application(data) int
+        +save_agent_result(app_id, output)
+        +save_decision(app_id, decision)
+    }
+
+    class Logger {
+        +log_agent_execution(agent, dur, status)
+        +get_recent_logs(n) list
+    }
+
+    BaseAgent <|-- DataAgent : extends
+    BaseAgent <|-- CreditAgent : extends
+    BaseAgent <|-- RiskAgent : extends
+    BaseAgent <|-- FraudAgent : extends
+    BaseAgent <|-- PolicyAgent : extends
+    BaseAgent <|-- DecisionAgent : extends
+    SupervisorAgent *-- BaseAgent : holds 6 agents
+    BaseAgent --> ConfigLoader : reads
+    BaseAgent --> LLMClient : calls
+    BaseAgent --> Logger : writes
+    PolicyAgent --> VectorStore : RAG search
+    SupervisorAgent --> DatabaseManager : persists

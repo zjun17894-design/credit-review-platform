@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 环境变量（含 API Key）
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# 测试缓存
+.pytest_cache/
+*.egg
+
+# 运行时数据
+data/credit_review.db
+data/test_*
+data/policy_vectors/
+
+# 日志
+logs/
+
+# Claude 技能配置
+.claude/
+
+# 系统
+.DS_Store
+Thumbs.db

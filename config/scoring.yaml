@@ -1,0 +1,104 @@
+# ============================================================
+# 多智能体信贷审核平台 — 评分权重与阈值配置
+# ============================================================
+
+scoring:
+  # Agent 权重：各 Agent 在总评分中的占比
+  agents:
+    data_agent:
+      weight: 1.0
+      high_risk_rules:
+        - age_out_of_range     # 年龄 < 20 或 > 65
+        - income_too_low       # 收入 < 月供 × 3
+      medium_risk_rules:
+        - unemployed           # 无业
+        - field_missing        # 字段缺失
+
+    credit_agent:
+      weight: 1.5
+      high_risk_rules:
+        - credit_score_low     # < 650
+        - dti_high             # ≥ 50%
+      medium_risk_rules:
+        - credit_score_mid     # 650-749
+        - dti_mid              # 37-49%
+
+    risk_agent:
+      weight: 2.0             # 风险评估权重最高
+      high_risk_rules:
+        - repayment_ability_low   # 还款能力指数 < 1.0
+        - loan_income_high        # 贷款收入比 > 5×
+      medium_risk_rules:
+        - work_unstable           # 工作不稳定
+        - loan_income_mid         # 贷款收入比 3-5×
+
+    fraud_agent:
+      weight: 1.5
+      high_risk_rules:
+        - income_debt_reversal    # 收入负债倒挂
+        - loan_amount_abnormal    # 贷款金额异常
+      medium_risk_rules:
+        - age_income_mismatch     # 年龄收入不匹配
+        - multi_loan_signal       # 多头借贷信号
+
+    policy_agent:
+      weight: 1.5
+      hard_rules:
+        - ltv_exceeded            # LTV 超限
+        - term_exceeded           # 期限超限
+        - downpayment_too_low     # 首付不足
+
+  # 具体判断阈值
+  thresholds:
+    data_agent:
+      age_min: 20
+      age_max: 65
+      income_monthly_payment_ratio: 3.0  # 收入 < 月供 × 3 → high
+
+    credit_agent:
+      credit_score_low: 650        # < 650 → high
+      credit_score_high: 750       # ≥ 750 → low
+      dti_low: 36                  # DTI ≤ 36% → low
+      dti_high: 50                 # DTI ≥ 50% → high
+
+    risk_agent:
+      repayment_ability_low: 1.0   # 还款能力指数 < 1.0 → high
+      repayment_ability_high: 1.5  # ≥ 1.5 → low
+      loan_income_low: 3.0         # 贷款收入比 ≤ 3× → low
+      loan_income_high: 5.0        # > 5× → high
+
+    fraud_agent:
+      age_income_age_max: 22
+      age_income_income_min: 500000
+      debt_income_ratio: 0.8       # 月负债 > 月收入 × 0.8 → high
+      loan_income_ratio_high: 10.0 # 贷款金额 / 年收入 > 10× → high
+      downpayment_ratio_min: 0.1
+      multi_loan_ratio: 0.6
+
+    policy_agent:
+      ltv_first_house: 0.70
+      ltv_second_house: 0.50
+      downpayment_first_house: 0.30
+      downpayment_second_house: 0.50
+      max_loan_term: 30
+      max_age_plus_term: 70
+      car_new_ltv: 0.80
+      car_used_ltv: 0.60
+      car_new_max_term: 5
+      car_used_max_term: 3
+      car_min_downpayment: 0.20
+      consumer_income_ratio: 0.50
+      consumer_max_amount: 500000
+      consumer_max_term: 5
+
+  # 决策阈值
+  decision:
+    approve_max_score: 30       # 总分 ≤ 30 批准
+    manual_review_max_score: 60 # 总分 31-60 人工审核
+    reject_min_score: 61        # 总分 ≥ 61 拒绝
+
+  # 风险等级 → 数值分映射
+  risk_score_mapping:
+    low: 0
+    medium: 10
+    high: 25

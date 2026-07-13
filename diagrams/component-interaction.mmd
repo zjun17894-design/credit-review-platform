@@ -1,0 +1,57 @@
+sequenceDiagram
+    participant User as 用户
+    participant Streamlit as Streamlit UI
+    participant Config as ConfigLoader
+    participant Supervisor as SupervisorAgent
+    participant Agent as 专业Agent(x6)
+    participant RAG as ChromaDB
+    participant LLM as DeepSeek API
+    participant DB as SQLite
+    participant Log as Logger
+
+    rect rgb(240, 248, 255)
+        Note over User,Log: 应用启动阶段
+        Streamlit->>Config: 加载 app_config.yaml
+        Streamlit->>Config: 加载 scoring.yaml
+        Streamlit->>LLM: 初始化 LLMClient
+        Streamlit->>DB: init_db() 建表
+        Streamlit->>RAG: 初始化 VectorStore
+        Streamlit->>Supervisor: 实例化 6 个 Agent
+    end
+
+    rect rgb(255, 248, 240)
+        Note over User,Log: 一次审核请求
+        User->>Streamlit: 填写贷款申请表
+        Streamlit->>DB: save_application() -> id
+        Streamlit->>Supervisor: run(application)
+        Supervisor->>Supervisor: _build_graph()
+        Supervisor->>Supervisor: graph.invoke(state)
+
+        loop 每个 Agent
+            Supervisor->>Agent: agent.execute(app)
+            Agent->>Agent: _validate_input()
+            Agent->>Agent: _apply_rules()
+            alt 需要 LLM
+                Agent->>LLM: _call_llm(score_data)
+                LLM-->>Agent: narrative text
+            else DecisionAgent
+                Agent->>Agent: 跳过 LLM，纯规则汇总
+            end
+            Agent->>Agent: _build_output()
+            Agent->>DB: save_agent_result()
+            Agent->>Log: 记录执行轨迹
+            Agent-->>Supervisor: AgentOutput
+        end
+
+        Supervisor->>Supervisor: 加权评分
+        Supervisor->>Supervisor: 生成最终决策
+        Supervisor->>DB: save_decision()
+        Supervisor-->>Streamlit: CreditReviewState
+    end
+
+    rect rgb(240, 255, 240)
+        Note over User,Log: 结果展示
+        Streamlit->>User: 显示各 Agent 评分卡片
+        Streamlit->>User: 显示最终决策结果
+        Streamlit->>User: 人工审核提示(如需要)
+    end
