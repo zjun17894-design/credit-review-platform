@@ -14,6 +14,7 @@ class LoanApplication(TypedDict):
     credit_score: Optional[int]   # 征信分数（模拟输入）
     existing_debt: float          # 现有负债（元）
     down_payment: float           # 首付金额（元）
+    id_number: Optional[str]      # 身份证号（用于 MCP 工具查询）
 
 
 class AgentOutput(TypedDict):
