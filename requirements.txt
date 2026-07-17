@@ -5,7 +5,9 @@
 # 版本参考 pythonProject17 已验证的环境
 
 # --- Web Framework ---
-streamlit>=1.28.0
+# FastAPI (替换 Streamlit)
+# fastapi>=0.115.0
+# uvicorn>=0.34.0
 
 # --- LangGraph / Agent Orchestration ---
 langgraph==0.2.60
