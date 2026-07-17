@@ -17,7 +17,15 @@ st.set_page_config(page_title="AI 信贷审核系统", page_icon="🏦", layout=
 
 @st.cache_resource
 def init_supervisor():
-    return LangGraphSupervisor()
+    from src.credit_review.llm.client import LLMClient
+    from src.credit_review.config.settings import ConfigLoader
+
+    config_loader = ConfigLoader()
+    app_config = config_loader.load_app_config()
+    llm_config = app_config.get("llm", {})
+
+    llm_client = LLMClient.from_config(llm_config)
+    return LangGraphSupervisor(llm_client=llm_client)
 
 def main():
     st.title("🏦 多智能体信贷审核系统")
