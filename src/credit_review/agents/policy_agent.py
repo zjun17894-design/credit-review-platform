@@ -177,6 +177,7 @@ class PolicyAgent(BaseAgent):
             f"现有负债：{application['existing_debt']} 元\n"
             f"首付金额：{application['down_payment']} 元\n\n"
             f"## 规则引擎发现\n{findings_str}\n\n"
-            f"请对贷款政策的合规性做出综合评估。"
+            f"请对贷款政策的合规性做出综合评估。\n"
+            f"最后一行用 [RISK: high|medium|low] 标明你的风险判断。"
         )
         return prompt

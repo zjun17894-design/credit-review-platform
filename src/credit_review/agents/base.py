@@ -45,22 +45,34 @@ class BaseAgent:
         # 3. Call LLM (optional)
         llm_result = self._call_llm(application, rule_result)
 
-        # 4. Build output
+        # 4. Build output — LLM 的风险判断可覆盖规则引擎
         if llm_result:
             summary = llm_result
             details = llm_result
+            # 从 LLM 回复中解析风险等级，取规则和 LLM 中更高的那个
+            llm_risk = self._parse_llm_risk(llm_result)
+            if llm_risk:
+                final_risk = self._higher_risk(rule_result["risk_level"], llm_risk)
+            else:
+                final_risk = rule_result["risk_level"]
         else:
             summary = self._generate_fallback_summary(
                 rule_result["risk_level"], rule_result["findings"]
             )
             details = summary
+            final_risk = rule_result["risk_level"]
 
-        confidence = self._calculate_confidence(rule_result["risk_level"])
+        # 如果 LLM 把风险等级调高了，分数也相应调整
+        final_score = rule_result["score"]
+        if self._risk_score(final_risk) > self._risk_score(rule_result["risk_level"]):
+            final_score = float(self._risk_score(final_risk))
+
+        confidence = self._calculate_confidence(final_risk)
 
         result = self._build_output(
             status="success",
-            risk_level=rule_result["risk_level"],
-            score=rule_result["score"],
+            risk_level=final_risk,
+            score=final_score,
             summary=summary,
             details=details,
             findings=rule_result["findings"],
@@ -88,6 +100,24 @@ class BaseAgent:
         prompt = self._build_prompt(application, rule_result)
         messages = [{"role": "user", "content": prompt}]
         return self.llm_client.chat(messages, max_retries=2)
+
+    def _parse_llm_risk(self, llm_text: str) -> str | None:
+        """从 LLM 回复中解析风险等级标记 [RISK: high|medium|low]，没有则返回 None"""
+        import re
+        m = re.search(r'\[RISK:\s*(high|medium|low)\]', llm_text, re.IGNORECASE)
+        return m.group(1).lower() if m else None
+
+    @staticmethod
+    def _risk_score(level: str) -> int:
+        """风险等级转分值，用于比较高低"""
+        return {"low": 0, "medium": 10, "high": 25}.get(level, 0)
+
+    @staticmethod
+    def _higher_risk(a: str, b: str) -> str:
+        """取两个风险等级中更高的那个"""
+        if BaseAgent._risk_score(a) >= BaseAgent._risk_score(b):
+            return a
+        return b
 
     def _build_prompt(self, application, rule_result) -> str:
         """构建 LLM prompt，子类重写"""
