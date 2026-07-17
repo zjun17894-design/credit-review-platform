@@ -1,11 +1,12 @@
-"""FastAPI 入口 — 多智能体信贷审核 REST API"""
-import sys, os
+"""FastAPI 入口 — 多智能体信贷审核 REST API（异步）"""
+import sys, os, asyncio, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional
 
@@ -13,7 +14,7 @@ from src.credit_review.agents.supervisor import LangGraphSupervisor
 from src.credit_review.llm.client import LLMClient
 from src.credit_review.config.settings import ConfigLoader
 
-app = FastAPI(title="AI 信贷审核系统 API", version="0.1.0")
+app = FastAPI(title="AI 信贷审核系统 API", version="0.2.0")
 
 
 # ---------- 请求/响应模型 ----------
@@ -29,12 +30,12 @@ class LoanRequest(BaseModel):
     credit_score: Optional[int] = Field(None, ge=300, le=850)
     existing_debt: float = Field(0, ge=0)
     down_payment: float = Field(0, ge=0)
-    id_number: Optional[str] = Field(None, description="身份证号（用于 MCP 工具查询）")
+    id_number: Optional[str] = Field(None, description="身份证号（用于工具查询）")
 
 
 class ChatRequest(BaseModel):
     question: str = Field(..., description="用户问题")
-    history: list[dict] = Field(default_factory=list, description="历史消息 [{'role':'user'|'assistant', 'content':'...'}]")
+    history: list[dict] = Field(default_factory=list)
 
 
 class AgentResult(BaseModel):
@@ -59,30 +60,32 @@ class ReviewResponse(BaseModel):
 # ---------- 初始化 ----------
 
 supervisor: LangGraphSupervisor | None = None
+llm_client: LLMClient | None = None
 
 
 @app.on_event("startup")
-def startup():
+async def startup():
     global supervisor, llm_client
     config_loader = ConfigLoader()
     app_config = config_loader.load_app_config()
     llm_client = LLMClient.from_config(app_config.get("llm", {}))
-    supervisor = LangGraphSupervisor(llm_client=llm_client)
+    # 耗时初始化放到线程池，不阻塞启动
+    loop = asyncio.get_event_loop()
+    supervisor = await loop.run_in_executor(
+        None, lambda: LangGraphSupervisor(llm_client=llm_client)
+    )
 
 
 # ---------- API 端点 ----------
 
 @app.get("/")
-def root():
-    return {"service": "AI 信贷审核系统", "version": "0.1.0"}
+async def root():
+    return {"service": "AI 信贷审核系统", "version": "0.2.0", "status": "async"}
 
 
-@app.get("/chat")
-def chat_page():
-    """贷款政策咨询页面（内置 HTML）"""
-    from fastapi.responses import HTMLResponse
-
-    return HTMLResponse("""<!DOCTYPE html>
+@app.get("/chat", response_class=HTMLResponse)
+async def chat_page():
+    return """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -103,7 +106,7 @@ def chat_page():
         .input-area input:focus { border-color: #1976d2; }
         .input-area button { padding: 10px 20px; background: #1976d2; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
         .input-area button:hover { background: #1565c0; }
-        .input-area button:disabled { background: #ccc; cursor: not-allowed; }
+        .input-area button:disabled { background: #ccc; }
         .loading::after { content: '...'; animation: dots 1.5s steps(3) infinite; }
         @keyframes dots { 0% { content: '.'; } 33% { content: '..'; } 66% { content: '...'; } }
         .suggestions { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 20px 12px; }
@@ -115,7 +118,7 @@ def chat_page():
 <div class="chat-box">
     <div class="header">
         <h1>🏦 贷款政策咨询</h1>
-        <p>问我关于贷款政策的问题，比如首付比例、利率、贷款期限等</p>
+        <p>问我关于贷款政策的问题</p>
     </div>
     <div class="messages" id="messages"></div>
     <div class="suggestions" id="suggestions">
@@ -133,7 +136,6 @@ def chat_page():
 const msgBox = document.getElementById('messages');
 const input = document.getElementById('input');
 const btn = document.getElementById('sendBtn');
-
 function addMsg(role, text) {
     const div = document.createElement('div');
     div.className = 'msg ' + role;
@@ -141,52 +143,44 @@ function addMsg(role, text) {
     msgBox.appendChild(div);
     msgBox.scrollTop = msgBox.scrollHeight;
 }
-
-async function ask(q) {
-    input.value = q;
-    send();
-}
-
+async function ask(q) { input.value = q; send(); }
 async function send() {
     const q = input.value.trim();
     if (!q) return;
     input.value = '';
     addMsg('user', q);
     btn.disabled = true;
-
     const loadingDiv = document.createElement('div');
     loadingDiv.className = 'msg bot loading';
     loadingDiv.textContent = '思考';
     msgBox.appendChild(loadingDiv);
-
     try {
-        const res = await fetch('/chat', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({question: q})
-        });
+        const res = await fetch('/chat', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q})});
         const data = await res.json();
         loadingDiv.remove();
-        addMsg('bot', data.answer || '服务暂时不可用');
+        addMsg('bot', data.answer || '暂时不可用');
     } catch(e) {
         loadingDiv.remove();
-        addMsg('bot', '网络错误，请重试');
+        addMsg('bot', '网络错误');
     }
     btn.disabled = false;
 }
 </script>
 </body>
-</html>""")
+</html>"""
 
 
 @app.post("/review", response_model=ReviewResponse)
-def review_application(req: LoanRequest):
-    """提交贷款申请，执行完整审核流程"""
+async def review_application(req: LoanRequest):
+    """提交贷款申请，执行完整审核流程（异步）"""
     if supervisor is None:
         raise HTTPException(status_code=503, detail="服务未初始化")
 
     application = req.model_dump()
-    result = supervisor.run(application)
+
+    # 耗时操作放到线程池
+    loop = asyncio.get_event_loop()
+    result = await loop.run_in_executor(None, supervisor.run, application)
 
     def _to_agent(r):
         if not r:
@@ -212,10 +206,9 @@ def review_application(req: LoanRequest):
 
 
 @app.post("/review/stream")
-def review_application_stream(req: LoanRequest):
-    """提交贷款申请，流式返回每个 Agent 的完成事件（SSE 格式）"""
-    from fastapi.responses import StreamingResponse
-    import json
+async def review_application_stream(req: LoanRequest):
+    """提交贷款申请，流式返回每个 Agent 的完成事件（SSE）"""
+    import threading
 
     if supervisor is None:
         raise HTTPException(status_code=503, detail="服务未初始化")
@@ -223,7 +216,22 @@ def review_application_stream(req: LoanRequest):
     application = req.model_dump()
 
     async def event_stream():
-        for event in supervisor.run_stream(application):
+        loop = asyncio.get_event_loop()
+        queue = asyncio.Queue()
+
+        def _run():
+            try:
+                for event in supervisor.run_stream(application):
+                    asyncio.run_coroutine_threadsafe(queue.put(event), loop)
+            finally:
+                asyncio.run_coroutine_threadsafe(queue.put(None), loop)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+        while True:
+            event = await queue.get()
+            if event is None:
+                break
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -233,82 +241,24 @@ def review_application_stream(req: LoanRequest):
     )
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-
-# ---------- 贷款咨询对话 ----------
-
-llm_client: LLMClient | None = None
-
-
-@app.post("/chat/stream")
-def chat_stream(req: ChatRequest):
-    """贷款政策咨询对话（流式 SSE 返回）
-
-    基于 RAG 检索的政策文档 + LLM，回答贷款相关问题。
-    例如：房贷首付比例多少？消费贷额度上限？LTV 是什么意思？
-    """
-    from fastapi.responses import StreamingResponse
-    import json
-
-    if llm_client is None:
-        raise HTTPException(status_code=503, detail="LLM 未初始化")
-
-    # RAG 检索相关政策
-    from src.credit_review.rag.vector_store import VectorStore
-    vs = VectorStore()
-    try:
-        vs.initialize()
-        policies = vs.search(req.question, k=3)
-    except Exception:
-        policies = [p["content"] for p in VectorStore.get_default_policies()[:3]]
-
-    policy_text = "\n\n".join(policies)
-
-    system_prompt = (
-        f"你是一个专业的贷款政策顾问。请根据以下贷款政策条款回答用户问题。\n"
-        f"如果问题超出政策范围，请据实告知。回答简洁准确。\n\n"
-        f"【贷款政策条款】\n{policy_text}"
-    )
-
-    messages = [{"role": "system", "content": system_prompt}]
-    for msg in req.history:
-        messages.append(msg)
-    messages.append({"role": "user", "content": req.question})
-
-    async def event_stream():
-        result = llm_client.chat(messages, max_retries=2)
-        if result:
-            yield f"data: {json.dumps({'type': 'content', 'data': result}, ensure_ascii=False)}\n\n"
-        else:
-            yield f"data: {json.dumps({'type': 'error', 'data': '服务暂时不可用'}, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
 @app.post("/chat")
-def chat(req: ChatRequest):
-    """贷款政策咨询对话（一次性返回）"""
+async def chat(req: ChatRequest):
+    """贷款政策咨询对话（异步）"""
     if llm_client is None:
         raise HTTPException(status_code=503, detail="LLM 未初始化")
 
+    # 异步加载 RAG
     from src.credit_review.rag.vector_store import VectorStore
-    vs = VectorStore()
+    loop = asyncio.get_event_loop()
+    vs = await loop.run_in_executor(None, lambda: VectorStore())
+
     try:
-        vs.initialize()
-        policies = vs.search(req.question, k=3)
+        await loop.run_in_executor(None, vs.initialize)
+        policies = await loop.run_in_executor(None, vs.search, req.question, 3)
     except Exception:
         policies = [p["content"] for p in VectorStore.get_default_policies()[:3]]
 
     policy_text = "\n\n".join(policies)
-
     system_prompt = (
         f"你是一个专业的贷款政策顾问。请根据以下贷款政策条款回答用户问题。\n"
         f"回答简洁准确。\n\n【贷款政策条款】\n{policy_text}"
@@ -319,5 +269,10 @@ def chat(req: ChatRequest):
         messages.append(msg)
     messages.append({"role": "user", "content": req.question})
 
-    result = llm_client.chat(messages, max_retries=2)
+    result = await loop.run_in_executor(None, llm_client.chat, messages)
     return {"answer": result or "服务暂时不可用"}
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "version": "0.2.0"}
