@@ -50,7 +50,7 @@ class PolicyAgent(BaseAgent):
         # 4. 降级：返回默认政策文本
         return [p["content"] for p in VectorStore.get_default_policies()[:3]]
 
-    def _apply_rules(self, application) -> dict:
+    def _apply_rules(self, application:LoanApplication) -> dict:
         """根据贷款用途检查合规性（阈值从 scoring.yaml 读取）
 
         购房规则：
