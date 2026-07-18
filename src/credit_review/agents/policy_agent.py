@@ -1,11 +1,10 @@
 """贷款政策 Agent（RAG 集成）"""
 from src.credit_review.agents.base import BaseAgent
 from src.credit_review.models.schemas import LoanApplication
-from src.credit_review.rag.vector_store import VectorStore
 
 
 class PolicyAgent(BaseAgent):
-    """贷款政策 Agent（RAG 集成）
+    """贷款政策 Agent（RAG 集成，使用 DocManager）
 
     通过 RAG 检索贷款政策条款，结合规则引擎判断贷款合规性。
 
@@ -15,39 +14,27 @@ class PolicyAgent(BaseAgent):
     - 消费：金额 ≤ 50万、金额 ≤ 年收入 × 50%
     """
 
-    def __init__(self, vector_store=None, **kwargs):
+    def __init__(self, **kwargs):
         super().__init__(agent_name="policy_agent", **kwargs)
-        self.vector_store = vector_store
 
     def _search_policies(self, application) -> list[str]:
-        """RAG 检索相关政策条款
+        """RAG 检索相关政策条款（使用 DocManager）
 
         降级策略：
-        1. 如果 self.vector_store 为 None，尝试懒初始化 VectorStore()
-        2. 构建查询：f"{loan_purpose}贷款 {loan_amount}元 政策"
-        3. 调用 self.vector_store.search(query, k=3)
-        4. 全部失败 → 返回 VectorStore.get_default_policies()[:3] 的内容列表
+        1. 使用全局 DocManager 单例检索
+        2. 检索成功 → 返回 SearchResult.text 列表
+        3. 检索失败或无结果 → 返回 VectorStore.get_default_policies()[:3]
         """
-        # 1. 尝试懒初始化
-        if self.vector_store is None:
-            try:
-                self.vector_store = VectorStore()
-            except Exception:
-                pass
+        from src.credit_review.docs_manager import doc_manager
 
-        # 2. 构建查询
         loan_purpose = application.get("loan_purpose", "")
         loan_amount = application.get("loan_amount", 0)
-        query = f"{loan_purpose}贷款 {loan_amount}元 政策"
-
-        # 3. 执行检索
-        if self.vector_store is not None:
-            try:
-                return self.vector_store.search(query, k=3)
-            except Exception:
-                pass
-
-        # 4. 降级：返回默认政策文本
+        query = f"{loan_purpose} 贷款 {loan_amount} 元 政策"
+        results = doc_manager.search(query, k=3)
+        if results:
+            return [r.text for r in results]
+        # 降级：返回默认政策
+        from src.credit_review.rag.vector_store import VectorStore
         return [p["content"] for p in VectorStore.get_default_policies()[:3]]
 
     def _apply_rules(self, application:LoanApplication) -> dict:

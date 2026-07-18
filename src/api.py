@@ -5,10 +5,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional
+
+from src.credit_review.docs_manager import doc_manager
 
 from src.credit_review.agents.supervisor import LangGraphSupervisor
 from src.credit_review.llm.client import LLMClient
@@ -56,6 +58,13 @@ class ReviewResponse(BaseModel):
     fraud_result: Optional[AgentResult] = None
     policy_result: Optional[AgentResult] = None
     errors: list[str] = []
+
+
+class UploadResponse(BaseModel):
+    doc_id: str
+    filename: str
+    chunk_count: int
+    message: str
 
 
 # ---------- 初始化 ----------
@@ -288,6 +297,110 @@ async def chat(req: ChatRequest):
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": "0.2.0"}
+
+
+# ---------- 文档管理 ----------
+
+
+@app.post("/docs/upload", response_model=UploadResponse)
+async def upload_doc(file: UploadFile = File(...)):
+    """上传文档并入库。支持 PDF/Word/TXT/MD/图片"""
+    if file.filename is None:
+        raise HTTPException(400, "文件名不能为空")
+    ext = os.path.splitext(file.filename)[1].lower()
+    supported = (".pdf", ".docx", ".doc", ".txt", ".md", ".png", ".jpg", ".jpeg")
+    if ext not in supported:
+        raise HTTPException(400, f"不支持的文件类型: {ext}")
+
+    import tempfile
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+        content = await file.read()
+        tmp.write(content)
+        tmp_path = tmp.name
+
+    try:
+        loop = asyncio.get_event_loop()
+        info = await loop.run_in_executor(None, doc_manager.upload, file.filename, tmp_path)
+        return UploadResponse(doc_id=info.id, filename=info.filename,
+                              chunk_count=info.chunk_count, message="上传成功")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        os.unlink(tmp_path)
+
+
+@app.put("/docs/{doc_id}", response_model=UploadResponse)
+async def update_doc(doc_id: str, file: UploadFile = File(...)):
+    """更新文档（删旧 + 重新上传）"""
+    if file.filename is None:
+        raise HTTPException(400, "文件名不能为空")
+    ext = os.path.splitext(file.filename)[1].lower()
+
+    import tempfile
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+        content = await file.read()
+        tmp.write(content)
+        tmp_path = tmp.name
+
+    try:
+        loop = asyncio.get_event_loop()
+        info = await loop.run_in_executor(None, doc_manager.update, doc_id, file.filename, tmp_path)
+        if info is None:
+            raise HTTPException(404, "文档不存在")
+        return UploadResponse(doc_id=info.id, filename=info.filename,
+                              chunk_count=info.chunk_count, message="更新成功")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        os.unlink(tmp_path)
+
+
+@app.delete("/docs/{doc_id}")
+async def delete_doc(doc_id: str):
+    """删除文档"""
+    loop = asyncio.get_event_loop()
+    ok = await loop.run_in_executor(None, doc_manager.delete, doc_id)
+    if not ok:
+        raise HTTPException(404, "文档不存在")
+    return {"message": "删除成功", "doc_id": doc_id}
+
+
+@app.get("/docs/stats")
+async def doc_stats():
+    """索引统计"""
+    return doc_manager.stats()
+
+
+@app.get("/docs")
+async def list_docs(page: int = 1, size: int = 20):
+    """文档列表"""
+    docs = doc_manager.list(page, size)
+    return {"docs": [d.dict() for d in docs], "page": page, "size": size}
+
+
+@app.post("/docs/search")
+async def search_docs(data: dict):
+    """检索测试：输入查询，返回 top-k 结果"""
+    query = data.get("query", "")
+    k = min(data.get("k", 3), 20)
+    results = doc_manager.search(query, k)
+    return {"results": [r.dict() for r in results]}
+
+
+@app.post("/docs/reindex")
+async def reindex():
+    """重建 HNSW 索引"""
+    result = doc_manager.reindex()
+    return {"message": "重建完成", **result}
+
+
+@app.get("/docs/{doc_id}")
+async def get_doc(doc_id: str):
+    """文档详情"""
+    info = doc_manager.get(doc_id)
+    if not info:
+        raise HTTPException(404, "文档不存在")
+    return info
 
 
 # ---------- 监控仪表盘 ----------
