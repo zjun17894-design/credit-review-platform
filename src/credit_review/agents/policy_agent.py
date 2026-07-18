@@ -33,9 +33,8 @@ class PolicyAgent(BaseAgent):
         results = doc_manager.search(query, k=3)
         if results:
             return [r.text for r in results]
-        # 降级：返回默认政策
-        from src.credit_review.rag.vector_store import VectorStore
-        return [p["content"] for p in VectorStore.get_default_policies()[:3]]
+        # 降级：返回提示
+        return ["当前没有相关政策文档，请先上传"]
 
     def _apply_rules(self, application:LoanApplication) -> dict:
         """根据贷款用途检查合规性（阈值从 scoring.yaml 读取）

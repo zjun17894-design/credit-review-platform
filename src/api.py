@@ -93,93 +93,6 @@ async def root():
     return {"service": "AI 信贷审核系统", "version": "0.2.0", "status": "async"}
 
 
-@app.get("/chat", response_class=HTMLResponse)
-async def chat_page():
-    return """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <title>贷款政策咨询</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: -apple-system, sans-serif; background: #f5f7fa; display: flex; justify-content: center; padding: 20px; }
-        .chat-box { width: 600px; background: white; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.1); display: flex; flex-direction: column; height: 90vh; }
-        .header { padding: 20px; border-bottom: 1px solid #eee; }
-        .header h1 { font-size: 18px; color: #1a1a2e; }
-        .header p { font-size: 13px; color: #666; margin-top: 4px; }
-        .messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
-        .msg { max-width: 80%; padding: 12px 16px; border-radius: 12px; font-size: 14px; line-height: 1.6; }
-        .user { background: #e3f2fd; align-self: flex-end; }
-        .bot { background: #f0f0f0; align-self: flex-start; white-space: pre-wrap; }
-        .input-area { padding: 16px; border-top: 1px solid #eee; display: flex; gap: 8px; }
-        .input-area input { flex: 1; padding: 10px 14px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; outline: none; }
-        .input-area input:focus { border-color: #1976d2; }
-        .input-area button { padding: 10px 20px; background: #1976d2; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
-        .input-area button:hover { background: #1565c0; }
-        .input-area button:disabled { background: #ccc; }
-        .loading::after { content: '...'; animation: dots 1.5s steps(3) infinite; }
-        @keyframes dots { 0% { content: '.'; } 33% { content: '..'; } 66% { content: '...'; } }
-        .suggestions { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 20px 12px; }
-        .suggestions button { padding: 6px 12px; background: #e8f0fe; border: 1px solid #c5d9f2; border-radius: 16px; font-size: 12px; color: #1976d2; cursor: pointer; }
-        .suggestions button:hover { background: #d0e3fc; }
-    </style>
-</head>
-<body>
-<div class="chat-box">
-    <div class="header">
-        <h1>🏦 贷款政策咨询</h1>
-        <p>问我关于贷款政策的问题</p>
-    </div>
-    <div class="messages" id="messages"></div>
-    <div class="suggestions" id="suggestions">
-        <button onclick="ask('房贷首付比例最低多少？')">房贷首付比例</button>
-        <button onclick="ask('消费贷最高额度多少？')">消费贷额度</button>
-        <button onclick="ask('LTV是什么意思？')">什么是LTV</button>
-        <button onclick="ask('车贷期限最长几年？')">车贷期限</button>
-    </div>
-    <div class="input-area">
-        <input id="input" placeholder="输入你的问题..." onkeydown="if(event.key==='Enter') send()">
-        <button id="sendBtn" onclick="send()">发送</button>
-    </div>
-</div>
-<script>
-const msgBox = document.getElementById('messages');
-const input = document.getElementById('input');
-const btn = document.getElementById('sendBtn');
-function addMsg(role, text) {
-    const div = document.createElement('div');
-    div.className = 'msg ' + role;
-    div.textContent = text;
-    msgBox.appendChild(div);
-    msgBox.scrollTop = msgBox.scrollHeight;
-}
-async function ask(q) { input.value = q; send(); }
-async function send() {
-    const q = input.value.trim();
-    if (!q) return;
-    input.value = '';
-    addMsg('user', q);
-    btn.disabled = true;
-    const loadingDiv = document.createElement('div');
-    loadingDiv.className = 'msg bot loading';
-    loadingDiv.textContent = '思考';
-    msgBox.appendChild(loadingDiv);
-    try {
-        const res = await fetch('/chat', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q})});
-        const data = await res.json();
-        loadingDiv.remove();
-        addMsg('bot', data.answer || '暂时不可用');
-    } catch(e) {
-        loadingDiv.remove();
-        addMsg('bot', '网络错误');
-    }
-    btn.disabled = false;
-}
-</script>
-</body>
-</html>"""
-
-
 @app.post("/review", response_model=ReviewResponse)
 async def review_application(req: LoanRequest):
     """提交贷款申请，执行完整审核流程（异步，含监控）"""
@@ -268,16 +181,11 @@ async def chat(req: ChatRequest):
     if llm_client is None:
         raise HTTPException(status_code=503, detail="LLM 未初始化")
 
-    # 异步加载 RAG
-    from src.credit_review.rag.vector_store import VectorStore
+    # 使用 DocManager 检索
+    from src.credit_review.docs_manager import doc_manager
     loop = asyncio.get_event_loop()
-    vs = await loop.run_in_executor(None, lambda: VectorStore())
-
-    try:
-        await loop.run_in_executor(None, vs.initialize)
-        policies = await loop.run_in_executor(None, vs.search, req.question, 3)
-    except Exception:
-        policies = [p["content"] for p in VectorStore.get_default_policies()[:3]]
+    results = await loop.run_in_executor(None, doc_manager.search, req.question, 3)
+    policies = [r.text for r in results] if results else ["暂无相关政策文档"]
 
     policy_text = "\n\n".join(policies)
     system_prompt = (

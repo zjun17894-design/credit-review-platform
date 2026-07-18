@@ -13,7 +13,6 @@ from src.credit_review.config.settings import ConfigLoader
 from src.credit_review.llm.client import LLMClient
 from src.credit_review.logging.logger import Logger
 from src.credit_review.db.database import DatabaseManager
-from src.credit_review.rag.vector_store import VectorStore
 from src.credit_review.agents.graph_builder import build_graph
 
 
@@ -24,12 +23,10 @@ class LangGraphSupervisor:
     """
 
     def __init__(self, config_loader=None, llm_client=None, logger=None,
-                 vector_store=None, db_manager=None, db_path=None,
-                 enable_checkpointer=False):
+                 db_manager=None, db_path=None, enable_checkpointer=False):
         self.config_loader = config_loader or ConfigLoader()
         self.llm_client = llm_client
         self.logger = logger or Logger()
-        self.vector_store = vector_store
         self.enable_checkpointer = enable_checkpointer
 
         # 人机协同：启用 MemorySaver 检查点
@@ -52,7 +49,6 @@ class LangGraphSupervisor:
             config_loader=self.config_loader,
             llm_client=self.llm_client,
             logger=self.logger,
-            vector_store=self.vector_store,
             db_manager=self.db_manager,
             checkpointer=self.checkpointer,
         )

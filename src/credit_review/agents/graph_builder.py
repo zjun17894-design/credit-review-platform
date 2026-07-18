@@ -11,7 +11,6 @@ from src.credit_review.config.settings import ConfigLoader
 from src.credit_review.llm.client import LLMClient
 from src.credit_review.logging.logger import Logger
 from src.credit_review.db.database import DatabaseManager
-from src.credit_review.rag.vector_store import VectorStore
 from src.credit_review.agents.data_agent import DataAgent
 from src.credit_review.agents.credit_agent import CreditAgent
 from src.credit_review.agents.risk_agent import RiskAgent
@@ -75,8 +74,7 @@ def _make_error_output(agent_name: str, error: Exception) -> AgentOutput:
 
 
 def build_graph(config_loader=None, llm_client=None, logger=None,
-                vector_store=None, db_manager=None,
-                checkpointer=None) -> StateGraph:
+                db_manager=None, checkpointer=None) -> StateGraph:
     """
     构建 LangGraph 状态图。
 
@@ -89,9 +87,8 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
         config_loader: 配置加载器
         llm_client: LLM 客户端
         logger: 日志器
-        vector_store: 向量存储（PolicyAgent 用）
         db_manager: 数据库管理器
-        checkpointer: 可选，LangGraph 检查点器（如 MemorySaver）。启用后可支持人机协同。
+        checkpointer: 可选，LangGraph 检查点器
 
     Returns:
         编译后的 StateGraph
@@ -161,7 +158,7 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
         """PolicyAgent 节点（带 RAG）"""
         try:
             agent = PolicyAgent(config_loader=config_loader, llm_client=llm_client,
-                               logger=logger, vector_store=vector_store)
+                               logger=logger)
             result = agent.execute(state["application"])
             if state.get("app_id"):
                 _save_agent_result_to_db(db_manager, state["app_id"], result)
