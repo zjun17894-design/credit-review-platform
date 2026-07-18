@@ -1,9 +1,10 @@
-"""Agent 抽象基类，定义 execute 模板方法"""
+"""Agent 抽象基类，定义 execute 模板方法（含监控埋点）"""
 import time
 from src.credit_review.models.schemas import LoanApplication, AgentOutput
 from src.credit_review.config.settings import ConfigLoader
 from src.credit_review.llm.client import LLMClient
 from src.credit_review.logging.logger import Logger
+from src.credit_review.monitor import monitor
 
 
 class BaseAgent:
@@ -16,53 +17,40 @@ class BaseAgent:
         self.logger = logger or Logger()
 
     def execute(self, application: LoanApplication) -> AgentOutput:
-        """模板方法：
-        1. _validate_input() → 校验失败返回 error
-        2. _apply_rules() → 规则引擎打分
-        3. _call_llm() → LLM 生成分析（可选）
-        4. _build_output() → 组装输出
-        执行过程中记录耗时、调用 logger.log_agent_execution()
-        """
+        """模板方法：校验 → 规则 → LLM → 组装（含监控埋点）"""
         start_time = time.time()
+
+        # 监控：Agent 开始
+        monitor.current() and monitor.current().start_agent(self.agent_name)
 
         # 1. Validate input
         if not self._validate_input(application):
             result = self._build_output(
-                status="error",
-                risk_level="high",
-                score=0.0,
-                summary="输入校验失败",
-                details="",
-                findings=["validation_failed"],
-                confidence=0.0,
+                status="error", risk_level="high", score=0.0,
+                summary="输入校验失败", details="",
+                findings=["validation_failed"], confidence=0.0,
             )
             self._log_execution(start_time, result, error="输入校验失败")
+            monitor.current() and monitor.current().end_agent(self.agent_name, "high", 0)
             return result
 
         # 2. Apply rules
         rule_result = self._apply_rules(application)
 
-        # 3. Call LLM (optional)
+        # 3. Call LLM (optional) — 监控埋点在 _call_llm 内部
         llm_result = self._call_llm(application, rule_result)
 
-        # 4. Build output — LLM 的风险判断可覆盖规则引擎
+        # 4. Build output
         if llm_result:
             summary = llm_result
             details = llm_result
-            # 从 LLM 回复中解析风险等级，取规则和 LLM 中更高的那个
             llm_risk = self._parse_llm_risk(llm_result)
-            if llm_risk:
-                final_risk = self._higher_risk(rule_result["risk_level"], llm_risk)
-            else:
-                final_risk = rule_result["risk_level"]
+            final_risk = self._higher_risk(rule_result["risk_level"], llm_risk) if llm_risk else rule_result["risk_level"]
         else:
-            summary = self._generate_fallback_summary(
-                rule_result["risk_level"], rule_result["findings"]
-            )
+            summary = self._generate_fallback_summary(rule_result["risk_level"], rule_result["findings"])
             details = summary
             final_risk = rule_result["risk_level"]
 
-        # 如果 LLM 把风险等级调高了，分数也相应调整
         final_score = rule_result["score"]
         if self._risk_score(final_risk) > self._risk_score(rule_result["risk_level"]):
             final_score = float(self._risk_score(final_risk))
@@ -70,14 +58,13 @@ class BaseAgent:
         confidence = self._calculate_confidence(final_risk)
 
         result = self._build_output(
-            status="success",
-            risk_level=final_risk,
-            score=final_score,
-            summary=summary,
-            details=details,
-            findings=rule_result["findings"],
-            confidence=confidence,
+            status="success", risk_level=final_risk, score=final_score,
+            summary=summary, details=details,
+            findings=rule_result["findings"], confidence=confidence,
         )
+
+        # 监控：Agent 结束
+        monitor.current() and monitor.current().end_agent(self.agent_name, final_risk, final_score)
 
         self._log_execution(start_time, result)
         return result
@@ -94,12 +81,21 @@ class BaseAgent:
         return {"risk_level": "low", "score": 0.0, "findings": []}
 
     def _call_llm(self, application, rule_result) -> str | None:
-        """调用 LLM 生成分析。子类可重写 _build_prompt()。返回 None 则降级"""
+        """调用 LLM 生成分析。带 Token 计数监控。返回 None 则降级"""
         if self.llm_client is None:
             return None
         prompt = self._build_prompt(application, rule_result)
         messages = [{"role": "user", "content": prompt}]
-        return self.llm_client.chat(messages, max_retries=2)
+        # 使用带用量统计的调用
+        result = self.llm_client.chat_with_usage(messages, max_retries=2)
+        monitor.current() and monitor.current().record_llm_call(
+            agent_name=self.agent_name,
+            usage={"prompt_tokens": result.get("prompt_tokens", 0),
+                   "completion_tokens": result.get("completion_tokens", 0),
+                   "total_tokens": result.get("total_tokens", 0)},
+            duration_ms=result.get("duration_ms", 0),
+        )
+        return result.get("text")
 
     def _parse_llm_risk(self, llm_text: str) -> str | None:
         """从 LLM 回复中解析风险等级标记 [RISK: high|medium|low]，没有则返回 None"""

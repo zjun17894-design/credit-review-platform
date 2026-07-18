@@ -1,4 +1,4 @@
-"""DeepSeek API 调用封装，支持重试和降级"""
+"""DeepSeek API 调用封装，支持重试、降级和 Token 计数"""
 import os
 import random
 import time
@@ -38,21 +38,48 @@ class LLMClient:
         )
 
     def chat(self, messages, temperature=None, max_tokens=None, max_retries=3):
-        """调用 LLM，内部使用 openai.OpenAI。失败重试（指数退避+抖动），全部失败返回 None"""
-        temp = temperature if temperature is not None else self.temperature
-        tokens = max_tokens if max_tokens is not None else self.max_tokens
-
+        """调用 LLM，返回文本。全部失败返回 None"""
         for attempt in range(max_retries + 1):
             try:
                 response = self._client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    temperature=temp,
-                    max_tokens=tokens,
+                    temperature=temperature or self.temperature,
+                    max_tokens=max_tokens or self.max_tokens,
                 )
                 return response.choices[0].message.content
             except Exception:
                 if attempt == max_retries:
                     return None
+                wait = min(0.5 * (2 ** attempt) + random.uniform(0, 0.5), 30)
+                time.sleep(wait)
+
+    def chat_with_usage(self, messages, temperature=None, max_tokens=None, max_retries=3):
+        """调用 LLM，返回 {'text': str, 'prompt_tokens': int, 'completion_tokens': int, 'total_tokens': int, 'duration_ms': float, 'model': str}
+
+        失败时返回 {'text': None, 'error': str}
+        """
+        start = time.time()
+        for attempt in range(max_retries + 1):
+            try:
+                response = self._client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=temperature or self.temperature,
+                    max_tokens=max_tokens or self.max_tokens,
+                )
+                duration = (time.time() - start) * 1000
+                usage = response.usage
+                return {
+                    "text": response.choices[0].message.content,
+                    "prompt_tokens": usage.prompt_tokens if usage else 0,
+                    "completion_tokens": usage.completion_tokens if usage else 0,
+                    "total_tokens": usage.total_tokens if usage else 0,
+                    "duration_ms": round(duration, 1),
+                    "model": self.model,
+                }
+            except Exception as e:
+                if attempt == max_retries:
+                    return {"text": None, "error": str(e)}
                 wait = min(0.5 * (2 ** attempt) + random.uniform(0, 0.5), 30)
                 time.sleep(wait)

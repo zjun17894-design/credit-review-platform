@@ -13,6 +13,7 @@ from typing import Optional
 from src.credit_review.agents.supervisor import LangGraphSupervisor
 from src.credit_review.llm.client import LLMClient
 from src.credit_review.config.settings import ConfigLoader
+from src.credit_review.monitor import monitor
 
 app = FastAPI(title="AI 信贷审核系统 API", version="0.2.0")
 
@@ -172,15 +173,26 @@ async function send() {
 
 @app.post("/review", response_model=ReviewResponse)
 async def review_application(req: LoanRequest):
-    """提交贷款申请，执行完整审核流程（异步）"""
+    """提交贷款申请，执行完整审核流程（异步，含监控）"""
+    import uuid
     if supervisor is None:
         raise HTTPException(status_code=503, detail="服务未初始化")
 
     application = req.model_dump()
+    review_id = str(uuid.uuid4())[:8]
 
-    # 耗时操作放到线程池
+    # 启动监控
+    metrics = monitor.start_review(review_id)
+    metrics.set_applicant(application.get("applicant_name", ""))
+
     loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(None, supervisor.run, application)
+    try:
+        result = await loop.run_in_executor(None, supervisor.run, application)
+        metrics.finish(result.get("final_decision", "error"))
+    except Exception as e:
+        metrics.add_error(str(e))
+        metrics.finish("error")
+        raise
 
     def _to_agent(r):
         if not r:
@@ -276,3 +288,93 @@ async def chat(req: ChatRequest):
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": "0.2.0"}
+
+
+# ---------- 监控仪表盘 ----------
+
+@app.get("/monitor")
+async def get_monitor():
+    """获取所有审核的汇总统计（Token 消耗、延迟、决策分布）"""
+    return monitor.get_stats()
+
+
+@app.get("/monitor/agents")
+async def get_agent_stats():
+    """按 Agent 维度汇总统计"""
+    return monitor.get_agent_stats()
+
+
+@app.get("/monitor/reviews")
+async def get_reviews():
+    """返回最近 50 次审核的明细"""
+    reviews = [r.to_dict() for r in list(monitor._reviews.values())[-50:]]
+    return {"reviews": reviews[::-1]}
+
+
+@app.get("/monitor/html")
+async def monitor_html():
+    """监控仪表盘页面"""
+    return HTMLResponse("""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>审核监控仪表盘</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, sans-serif; background: #f5f7fa; padding: 30px; color: #333; }
+        .container { max-width: 1000px; margin: 0 auto; }
+        h1 { font-size: 24px; margin-bottom: 8px; }
+        .subtitle { color: #666; margin-bottom: 24px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 30px; }
+        .card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 1px 6px rgba(0,0,0,0.06); }
+        .card .value { font-size: 28px; font-weight: 700; color: #1976d2; }
+        .card .label { font-size: 13px; color: #888; margin-top: 4px; }
+        .card .green { color: #2e7d32; }
+        .card .red { color: #c62828; }
+        .card .orange { color: #e65100; }
+        table { width: 100%; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 6px rgba(0,0,0,0.06); }
+        th { background: #f0f4f8; padding: 12px 16px; text-align: left; font-size: 13px; color: #555; }
+        td { padding: 12px 16px; font-size: 14px; border-top: 1px solid #f0f0f0; }
+        .refresh-btn { padding: 8px 16px; background: #1976d2; color: white; border: none; border-radius: 6px; cursor: pointer; margin-bottom: 16px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🏦 审核监控仪表盘</h1>
+    <p class="subtitle">Token 消耗、延迟分布、Agent 性能</p>
+    <button class="refresh-btn" onclick="load()">🔄 刷新</button>
+    <div id="app"></div>
+</div>
+<script>
+async function load() {
+    const res = await fetch('/monitor');
+    const data = await res.json();
+    const agents = await (await fetch('/monitor/agents')).json();
+    const reviews = await (await fetch('/monitor/reviews')).json();
+
+    let html = '<div class="grid">';
+    html += '<div class="card"><div class="value">' + (data.total_reviews||0) + '</div><div class="label">总审核次数</div></div>';
+    html += '<div class="card"><div class="value green">' + (data.avg_tokens||0) + '</div><div class="label">平均 Token/次</div></div>';
+    html += '<div class="card"><div class="value">' + (data.avg_duration_ms||0).toFixed(0) + 'ms</div><div class="label">平均延迟</div></div>';
+    html += '<div class="card"><div class="value orange">' + (data.total_cost||0).toFixed(4) + '</div><div class="label">总花费 (¥)</div></div>';
+    html += '</div>';
+
+    html += '<h3 style="margin-bottom:12px;">Agent 性能</h3><table><tr><th>Agent</th><th>调用次数</th><th>平均耗时</th><th>平均 Token</th></tr>';
+    for (const a of agents) {
+        html += '<tr><td>' + a.agent + '</td><td>' + a.total_calls + '</td><td>' + a.avg_duration_ms + 'ms</td><td>' + a.avg_tokens + '</td></tr>';
+    }
+    html += '</table>';
+
+    html += '<h3 style="margin:24px 0 12px;">最近审核</h3><table><tr><th>ID</th><th>申请人</th><th>决策</th><th>Token</th><th>耗时</th></tr>';
+    for (const r of (reviews.reviews||[]).slice(0,10)) {
+        const emoji = r.decision==='approved'?'✅':'⛔';
+        html += '<tr><td>' + r.review_id + '</td><td>' + r.applicant + '</td><td>' + emoji + ' ' + r.decision + '</td><td>' + r.total_tokens + '</td><td>' + r.total_duration_ms + 'ms</td></tr>';
+    }
+    html += '</table>';
+
+    document.getElementById('app').innerHTML = html;
+}
+load();
+</script>
+</body>
+</html>""")

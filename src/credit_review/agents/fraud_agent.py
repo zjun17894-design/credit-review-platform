@@ -39,13 +39,22 @@ class FraudAgent(BaseAgent):
         return tool_results
 
     def _call_llm(self, application, rule_result) -> str | None:
-        """重写：调用工具后，将结果传入 LLM prompt"""
+        """重写：调用工具后，将结果传入 LLM prompt（含 Token 监控）"""
         if self.llm_client is None:
             return None
         tool_data = self._call_tools(application)
         prompt = self._build_prompt(application, rule_result, tool_data)
         messages = [{"role": "user", "content": prompt}]
-        return self.llm_client.chat(messages, max_retries=2)
+        result = self.llm_client.chat_with_usage(messages, max_retries=2)
+        from src.credit_review.monitor import monitor
+        monitor.current() and monitor.current().record_llm_call(
+            agent_name=self.agent_name,
+            usage={"prompt_tokens": result.get("prompt_tokens", 0),
+                   "completion_tokens": result.get("completion_tokens", 0),
+                   "total_tokens": result.get("total_tokens", 0)},
+            duration_ms=result.get("duration_ms", 0),
+        )
+        return result.get("text")
 
     def _build_prompt(self, application, rule_result, tool_data: dict | None = None) -> str:
         """构建 LLM prompt：规则发现 + 工具查询结果"""
