@@ -62,6 +62,9 @@ class ReviewMetrics:
     def finish(self, decision: str):
         self.decision = decision
         self.end_time = datetime.now()
+        # 持久化
+        if hasattr(self, '_monitor') and self._monitor:
+            self._monitor._save()
 
     def add_error(self, error: str):
         self.errors.append(error)
@@ -88,14 +91,44 @@ class ReviewMetrics:
 
 
 class Monitor:
-    """全局监控 — 收集所有审核的指标数据"""
+    """全局监控 — 收集所有审核的指标数据（持久化到 data/reviews.json）"""
 
     def __init__(self):
         self._reviews: dict[str, ReviewMetrics] = {}
         self._current: ReviewMetrics | None = None
+        self._data_path = os.path.join(os.path.dirname(__file__), "..", "..", "data", "reviews.json")
+        self._load()
+
+    def _save(self):
+        """保存到文件"""
+        try:
+            os.makedirs(os.path.dirname(self._data_path), exist_ok=True)
+            data = {k: v.to_dict() for k, v in self._reviews.items() if v.decision}
+            with open(self._data_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _load(self):
+        """从文件加载"""
+        try:
+            if os.path.exists(self._data_path):
+                with open(self._data_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                for k, v in data.items():
+                    m = ReviewMetrics(k)
+                    m.applicant = v.get("applicant", "")
+                    m.decision = v.get("decision", "")
+                    m.start_time = datetime.fromisoformat(v.get("timestamp", datetime.now().isoformat()))
+                    m.agents = v.get("agents", {})
+                    m.errors = v.get("errors", [])
+                    self._reviews[k] = m
+        except Exception:
+            pass
 
     def start_review(self, review_id: str) -> ReviewMetrics:
         metrics = ReviewMetrics(review_id)
+        metrics._monitor = self
         self._reviews[review_id] = metrics
         self._current = metrics
         return metrics

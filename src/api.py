@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, HTTPException, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional
@@ -18,6 +19,14 @@ from src.credit_review.config.settings import ConfigLoader
 from src.credit_review.monitor import monitor
 
 app = FastAPI(title="AI 信贷审核系统 API", version="0.2.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ---------- 请求/响应模型 ----------
@@ -93,6 +102,24 @@ async def root():
     return {"service": "AI 信贷审核系统", "version": "0.2.0", "status": "async"}
 
 
+
+@app.get("/check-id/{id_number}")
+async def check_id_number(id_number: str):
+    """检查身份证号是否已被使用"""
+    import sqlite3
+    db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
+    if os.path.exists(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.execute("SELECT COUNT(*) FROM loan_applications WHERE id_number=?", (id_number,))
+            count = c.fetchone()[0]
+            conn.close()
+            return {"exists": count > 0, "count": count}
+        except Exception:
+            pass
+    return {"exists": False, "count": 0}
+
+
 @app.post("/review", response_model=ReviewResponse)
 async def review_application(req: LoanRequest):
     """提交贷款申请，执行完整审核流程（异步，含监控）"""
@@ -166,6 +193,8 @@ async def review_application_stream(req: LoanRequest):
             event = await queue.get()
             if event is None:
                 break
+            if event.get("node") == "__end__":
+                metrics.finish(event.get("result", {}).get("final_decision", "manual_review"))
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -205,6 +234,37 @@ async def chat(req: ChatRequest):
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": "0.2.0"}
+
+
+# ---------- 审核历史查询（SQLite）----------
+
+
+@app.get("/reviews")
+async def get_reviews():
+    """从 SQLite + monitor 获取审核历史"""
+    import sqlite3
+    reviews = []
+    db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
+    if os.path.exists(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT a.id, a.applicant_name, d.decision, d.created_at FROM review_decisions d JOIN loan_applications a ON a.id = d.application_id ORDER BY d.id DESC LIMIT 50")
+            for r in cursor.fetchall():
+                cur2 = conn.execute("SELECT SUM(LENGTH(COALESCE(summary,''))) as t FROM agent_results WHERE application_id=?", (r["id"],))
+                ar = cur2.fetchone()
+                tokens = ar[0] if ar[0] else 0
+                reviews.append({"id": r["id"], "applicant": r["applicant_name"], "decision": r["decision"], "timestamp": r["created_at"], "total_tokens": tokens, "total_duration_ms": 0})
+            conn.close()
+        except Exception:
+            pass
+    for rev in reviews:
+        m = monitor.get_review(str(rev["id"]))
+        if m and m.decision:
+            d = m.to_dict()
+            rev["total_tokens"] = d.get("total_tokens", rev["total_tokens"])
+            rev["total_duration_ms"] = d.get("total_duration_ms", 0)
+    return {"reviews": reviews}
 
 
 # ---------- 文档管理 ----------
@@ -315,8 +375,26 @@ async def get_doc(doc_id: str):
 
 @app.get("/monitor")
 async def get_monitor():
-    """获取所有审核的汇总统计（Token 消耗、延迟、决策分布）"""
-    return monitor.get_stats()
+    """获取所有审核的汇总统计（从 SQLite）"""
+    import sqlite3
+    db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
+    stats = {"total_reviews": 0, "total_tokens": 0, "total_cost": 0, "avg_duration_ms": 0, "decision_distribution": {}}
+    if os.path.exists(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            cur = conn.execute("SELECT COUNT(*) as c FROM review_decisions")
+            total = cur.fetchone()["c"]
+            cur = conn.execute("SELECT decision, COUNT(*) as c FROM review_decisions GROUP BY decision")
+            dist = {r["decision"]: r["c"] for r in cur.fetchall()}
+            cur = conn.execute("SELECT SUM(LENGTH(COALESCE(ar.summary,''))) as t FROM agent_results ar JOIN review_decisions d ON d.application_id = ar.application_id")
+            row = cur.fetchone()
+            tokens = row["t"] or 0
+            conn.close()
+            stats = {"total_reviews": total, "total_tokens": tokens, "total_cost": round(tokens * 0.0000005, 4), "avg_duration_ms": 0, "decision_distribution": dist}
+        except Exception:
+            pass
+    return stats
 
 
 @app.get("/monitor/agents")

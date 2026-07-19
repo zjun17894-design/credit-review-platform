@@ -100,8 +100,8 @@ class DatabaseManager:
                 """INSERT INTO loan_applications
                    (applicant_name, age, annual_income, employment_status,
                     work_years, loan_amount, loan_purpose, credit_score,
-                    existing_debt, down_payment)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    existing_debt, down_payment, id_number)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     kwargs["applicant_name"],
                     kwargs["age"],
@@ -113,6 +113,7 @@ class DatabaseManager:
                     kwargs.get("credit_score"),
                     kwargs["existing_debt"],
                     kwargs["down_payment"],
+                    kwargs.get("id_number"),
                 ),
             )
             self.conn.commit()
