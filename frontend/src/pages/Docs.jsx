@@ -1,88 +1,57 @@
 import { useState, useEffect } from "react";
-import { getDocs, uploadDoc, deleteDoc, searchDocs } from "../api.js";
+import { getDocs, uploadDoc, deleteDoc } from "../api.js";
+import DocumentTable from "../components/DocumentTable.jsx";
+import RetrievalSection from "../components/RetrievalSection.jsx";
+import StatsFooter from "../components/StatsFooter.jsx";
+import UploadModal from "../components/UploadModal.jsx";
+import DeleteModal from "../components/DeleteModal.jsx";
 
 export default function DocsPage() {
   const [docs, setDocs] = useState([]);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const load = () => getDocs().then((d) => setDocs(d.docs || [])).catch(() => {});
-  useEffect(load, []);
+  useEffect(() => {
+    getDocs().then((d) => setDocs(d.docs || [])).catch(() => {});
+  }, []);
 
-  const upload = () => {
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = ".pdf,.docx,.doc,.txt,.md,.png,.jpg,.jpeg";
-    inp.onchange = async () => {
-      if (!inp.files?.[0]) return;
-      await uploadDoc(inp.files[0]);
-      load();
-    };
-    inp.click();
+  const handleUpload = (file) => {
+    uploadDoc(file).then(() => {
+      getDocs().then((d) => setDocs(d.docs || [])).catch(() => {});
+    }).catch(() => {});
   };
 
-  const remove = async (id) => {
-    if (!confirm("确定删除此文档？")) return;
-    await deleteDoc(id);
-    load();
+  const handleDelete = () => {
+    if (!deleteTarget) return;
+    deleteDoc(deleteTarget).then(() => {
+      setDeleteTarget(null);
+      getDocs().then((d) => setDocs(d.docs || [])).catch(() => {});
+    }).catch(() => {});
   };
 
-  const search = async () => {
-    if (!query.trim()) return;
-    const data = await searchDocs(query);
-    setResults(data.results || []);
-  };
+  const totalChunks = docs.reduce((s, d) => s + (d.chunk_count || 0), 0);
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-lg font-bold text-[#1d1d1f]">📄 文档管理</h1>
-        <button onClick={upload} className="px-4 py-2 bg-[#007AFF] text-white rounded-xl text-sm font-semibold hover:bg-blue-600 transition shadow-sm">
-          上传文档
-        </button>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100/50 overflow-hidden mb-5">
-        {docs.length === 0 ? (
-          <div className="p-8 text-center text-gray-400 text-sm">暂无文档</div>
-        ) : (
-          docs.map((d, i) => (
-            <div key={i} className="flex items-center justify-between p-4 border-b border-gray-50 last:border-0 hover:bg-gray-50/50">
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-medium text-[#1d1d1f]">{d.filename}</span>
-                <span className="text-[10px] px-2 py-0.5 bg-gray-100 rounded-full text-gray-500 font-medium">{d.doc_type}</span>
-                <span className="text-xs text-gray-400">{d.chunk_count} 分段</span>
-              </div>
-              <button onClick={() => remove(d.id)} className="text-xs text-rose-500 hover:text-rose-700 font-semibold">删除</button>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100/50">
-        <h3 className="text-sm font-semibold text-[#1d1d1f] mb-3">🔍 检索测试</h3>
-        <div className="flex gap-2">
-          <input
-            className="flex-1 px-4 py-2.5 bg-[#f5f5f7] rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all"
-            placeholder="输入查询内容..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && search()}
-          />
-          <button onClick={search} className="px-5 py-2.5 bg-[#007AFF] text-white rounded-xl text-sm font-semibold hover:bg-blue-600 transition">
-            检索
+    <>
+      <header className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold text-on-surface tracking-tight">文档管理</h1>
+          <p className="text-sm text-on-surface-variant mt-1">管理审核所需的各种财务与身份证明文档</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <button onClick={() => setUploadOpen(true)} className="bg-primary text-white px-5 py-2.5 rounded-2xl flex items-center gap-2 text-sm font-semibold hover:bg-blue-600 transition-all shadow-sm">
+            <span className="material-symbols-outlined text-sm font-light">upload_file</span>
+            <span>上传文档</span>
           </button>
         </div>
-        {results.length > 0 && (
-          <div className="mt-4 space-y-2">
-            {results.map((r, i) => (
-              <div key={i} className="p-3 bg-[#f5f5f7] rounded-xl text-sm">
-                <span className="text-[#007AFF] font-bold">[{(r.score * 100).toFixed(0)}%]</span> {r.text}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+      </header>
+
+      <DocumentTable docs={docs} onDelete={(id) => setDeleteTarget(id)} />
+      <RetrievalSection />
+      <StatsFooter totalDocs={docs.length} totalChunks={totalChunks} />
+
+      <UploadModal isOpen={uploadOpen} onClose={() => setUploadOpen(false)} onUpload={handleUpload} />
+      <DeleteModal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} onConfirm={handleDelete} />
+    </>
   );
 }
