@@ -115,8 +115,8 @@ async def check_id_number(id_number: str):
             count = c.fetchone()[0]
             conn.close()
             return {"exists": count > 0, "count": count}
-        except Exception:
-            pass
+        except Exception as e:
+            stats["error"] = str(e)
     return {"exists": False, "count": 0}
 
 
@@ -251,13 +251,14 @@ async def get_reviews():
             conn.row_factory = sqlite3.Row
             cursor = conn.execute("SELECT a.id, a.applicant_name, d.decision, d.created_at FROM review_decisions d JOIN loan_applications a ON a.id = d.application_id ORDER BY d.id DESC LIMIT 50")
             for r in cursor.fetchall():
-                cur2 = conn.execute("SELECT SUM(LENGTH(COALESCE(summary,''))) as t FROM agent_results WHERE application_id=?", (r["id"],))
+                cur2 = conn.execute("SELECT SUM(LENGTH(COALESCE(summary,''))) as t, SUM(duration_ms) as d FROM agent_results WHERE application_id=?", (r["id"],))
                 ar = cur2.fetchone()
-                tokens = ar[0] if ar[0] else 0
-                reviews.append({"id": r["id"], "applicant": r["applicant_name"], "decision": r["decision"], "timestamp": r["created_at"], "total_tokens": tokens, "total_duration_ms": 0})
+                tokens = ar["t"] if ar["t"] else 0
+                duration = ar["d"] if ar["d"] else 0
+                reviews.append({"id": r["id"], "applicant": r["applicant_name"], "decision": r["decision"], "timestamp": r["created_at"], "total_tokens": tokens, "total_duration_ms": duration})
             conn.close()
-        except Exception:
-            pass
+        except Exception as e:
+            stats["error"] = str(e)
     for rev in reviews:
         m = monitor.get_review(str(rev["id"]))
         if m and m.decision:
@@ -378,7 +379,7 @@ async def get_monitor():
     """获取所有审核的汇总统计（从 SQLite）"""
     import sqlite3
     db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
-    stats = {"total_reviews": 0, "total_tokens": 0, "total_cost": 0, "avg_duration_ms": 0, "decision_distribution": {}}
+    stats = {"total_reviews": 0, "total_tokens": 0, "avg_tokens": 0, "total_cost": 0, "avg_duration_ms": 0, "decision_distribution": {}}
     if os.path.exists(db_path):
         try:
             conn = sqlite3.connect(db_path)
@@ -390,10 +391,13 @@ async def get_monitor():
             cur = conn.execute("SELECT SUM(LENGTH(COALESCE(ar.summary,''))) as t FROM agent_results ar JOIN review_decisions d ON d.application_id = ar.application_id")
             row = cur.fetchone()
             tokens = row["t"] or 0
+            cur2 = conn.execute("SELECT AVG(duration_ms) FROM agent_results WHERE duration_ms > 0")
+            avg_dur = cur2.fetchone()[0] or 0
             conn.close()
-            stats = {"total_reviews": total, "total_tokens": tokens, "total_cost": round(tokens * 0.0000005, 4), "avg_duration_ms": 0, "decision_distribution": dist}
-        except Exception:
-            pass
+            avg_tok = round(tokens / total, 0) if total > 0 else 0
+            stats = {"total_reviews": total, "total_tokens": tokens, "avg_tokens": avg_tok, "total_cost": round(tokens * 0.0000005, 4), "avg_duration_ms": round(avg_dur, 1), "decision_distribution": dist}
+        except Exception as e:
+            stats["error"] = str(e)
     return stats
 
 

@@ -1,6 +1,7 @@
 """LangGraph 状态图构建 — 第 3 步：快速拒绝条件路由"""
 
 import os
+import time
 from typing import Annotated, Optional, Literal
 from typing_extensions import TypedDict
 from langgraph.graph import StateGraph, END
@@ -45,8 +46,8 @@ def _get_default_db_manager() -> DatabaseManager:
     return dm
 
 
-def _save_agent_result_to_db(db_manager, app_id: int, result: AgentOutput):
-    """统一保存 agent 结果到数据库，只提取 save_agent_result 需要的字段"""
+def _save_agent_result_to_db(db_manager, app_id: int, result: AgentOutput, duration_ms: float = 0):
+    """统一保存 agent 结果到数据库"""
     db_manager.save_agent_result(
         application_id=app_id,
         agent_name=result["agent_name"],
@@ -56,6 +57,7 @@ def _save_agent_result_to_db(db_manager, app_id: int, result: AgentOutput):
         summary=result.get("summary", ""),
         details=result.get("details", ""),
         findings=result.get("findings", []),
+        duration_ms=duration_ms,
     )
 
 
@@ -104,11 +106,13 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
     def run_data_agent(state: ReviewState) -> dict:
         """DataAgent 节点"""
         try:
+            _st = time.time()
             agent = DataAgent(config_loader=config_loader, llm_client=llm_client, logger=logger)
             result = agent.execute(state["application"])
+            _dur = (time.time() - _st) * 1000
             # 保存到数据库
             if state.get("app_id"):
-                _save_agent_result_to_db(db_manager, state["app_id"], result)
+                _save_agent_result_to_db(db_manager, state["app_id"], result, duration_ms=_dur)
             return {"data_result": result}
         except Exception as e:
             logger.error(f"DataAgent 异常: {e}")
@@ -118,10 +122,12 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
     def run_credit_agent(state: ReviewState) -> dict:
         """CreditAgent 节点"""
         try:
+            _st = time.time()
             agent = CreditAgent(config_loader=config_loader, llm_client=llm_client, logger=logger)
             result = agent.execute(state["application"])
+            _dur = (time.time() - _st) * 1000
             if state.get("app_id"):
-                _save_agent_result_to_db(db_manager, state["app_id"], result)
+                _save_agent_result_to_db(db_manager, state["app_id"], result, duration_ms=_dur)
             return {"credit_result": result}
         except Exception as e:
             logger.error(f"CreditAgent 异常: {e}")
@@ -131,10 +137,12 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
     def run_risk_agent(state: ReviewState) -> dict:
         """RiskAgent 节点"""
         try:
+            _st = time.time()
             agent = RiskAgent(config_loader=config_loader, llm_client=llm_client, logger=logger)
             result = agent.execute(state["application"])
+            _dur = (time.time() - _st) * 1000
             if state.get("app_id"):
-                _save_agent_result_to_db(db_manager, state["app_id"], result)
+                _save_agent_result_to_db(db_manager, state["app_id"], result, duration_ms=_dur)
             return {"risk_result": result}
         except Exception as e:
             logger.error(f"RiskAgent 异常: {e}")
@@ -144,10 +152,12 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
     def run_fraud_agent(state: ReviewState) -> dict:
         """FraudAgent 节点"""
         try:
+            _st = time.time()
             agent = FraudAgent(config_loader=config_loader, llm_client=llm_client, logger=logger)
             result = agent.execute(state["application"])
+            _dur = (time.time() - _st) * 1000
             if state.get("app_id"):
-                _save_agent_result_to_db(db_manager, state["app_id"], result)
+                _save_agent_result_to_db(db_manager, state["app_id"], result, duration_ms=_dur)
             return {"fraud_result": result}
         except Exception as e:
             logger.error(f"FraudAgent 异常: {e}")
@@ -157,11 +167,13 @@ def build_graph(config_loader=None, llm_client=None, logger=None,
     def run_policy_agent(state: ReviewState) -> dict:
         """PolicyAgent 节点（带 RAG）"""
         try:
+            _st = time.time()
             agent = PolicyAgent(config_loader=config_loader, llm_client=llm_client,
                                logger=logger)
             result = agent.execute(state["application"])
+            _dur = (time.time() - _st) * 1000
             if state.get("app_id"):
-                _save_agent_result_to_db(db_manager, state["app_id"], result)
+                _save_agent_result_to_db(db_manager, state["app_id"], result, duration_ms=_dur)
             return {"policy_result": result}
         except Exception as e:
             logger.error(f"PolicyAgent 异常: {e}")

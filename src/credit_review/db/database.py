@@ -141,6 +141,7 @@ class DatabaseManager:
         summary: str = "",
         details: str = "",
         findings: list | None = None,
+        duration_ms: float = 0,
     ) -> int:
         """保存一条 Agent 执行结果，返回自增主键 ID"""
         findings_json = json.dumps(findings or [], ensure_ascii=False)
@@ -148,8 +149,8 @@ class DatabaseManager:
             cursor = self.conn.execute(
                 """INSERT INTO agent_results
                    (application_id, agent_name, status, risk_level, score,
-                    summary, details, findings)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    summary, details, findings, duration_ms)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     application_id,
                     agent_name,
@@ -159,6 +160,7 @@ class DatabaseManager:
                     summary,
                     details,
                     findings_json,
+                    duration_ms,
                 ),
             )
             self.conn.commit()

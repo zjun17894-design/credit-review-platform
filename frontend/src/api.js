@@ -1,4 +1,4 @@
-const API = "http://localhost:8001";
+const API = "http://localhost:8000";
 
 export async function submitReviewStream(data, onEvent) {
   try {
