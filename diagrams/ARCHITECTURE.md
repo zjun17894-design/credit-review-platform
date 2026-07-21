@@ -4,8 +4,8 @@
 
 ```mermaid
 graph TD
-    subgraph "src/ - 应用源码"
-        main["main.py<br/>Streamlit 入口"]
+    subgraph "src/ - 后端源码"
+        api["api.py<br/>FastAPI 入口"]
 
         subgraph "config/"
             settings["settings.py<br/>ConfigLoader"]
@@ -13,55 +13,68 @@ graph TD
 
         subgraph "models/"
             schemas["schemas.py<br/>LoanApplication<br/>AgentOutput<br/>CreditReviewState"]
+            docs_model["docs.py<br/>DocInfo<br/>SearchResult"]
         end
 
         subgraph "agents/ - Agent 层"
             base["base.py<br/>BaseAgent(abstract)"]
-            supervisor["supervisor.py<br/>SupervisorAgent"]
+            supervisor["supervisor.py<br/>LangGraphSupervisor"]
+            graph_builder["graph_builder.py<br/>StateGraph 定义"]
             agents_list["data_agent.py<br/>credit_agent.py<br/>risk_agent.py<br/>fraud_agent.py<br/>policy_agent.py<br/>decision_agent.py"]
         end
 
-        subgraph "rag/"
-            vector_store["vector_store.py<br/>ChromaDB封装"]
+        subgraph "docs/ - 文档处理"
+            parser["parser.py<br/>PDF/Word/TXT分析"]
+            chunker["chunker.py<br/>智能分段"]
+            indexer["indexer.py<br/>ChromaDB + HNSW"]
         end
 
         subgraph "db/"
-            database["database.py<br/>SQLite连接/建表"]
-            repository["repository.py<br/>CRUD操作"]
+            database["database.py<br/>SQLite"]
         end
 
         subgraph "llm/"
-            client["client.py<br/>DeepSeek API调用"]
+            client["client.py<br/>DeepSeek API"]
         end
 
         subgraph "logging/"
-            logger["logger.py<br/>Loguru配置+轨迹"]
+            logger["logger.py<br/>Loguru"]
         end
 
-        subgraph "ui/"
-            form["form.py<br/>贷款表单组件"]
-            results["results.py<br/>结果展示组件"]
-        end
+        monitor["monitor.py<br/>Token/延迟监控"]
+        tools["tools.py<br/>黑名单/多头借贷工具"]
+        docs_manager["docs_manager.py<br/>文档编排"]
+    end
+
+    subgraph "frontend/ - React 前端"
+        react["React + Vite"]
+        components["Apple 风格组件<br/>TopNavBar/SideNavBar"]
+        pages["5 个页面<br/>审核/历史/文档/监控/咨询"]
     end
 
     subgraph "配置文件"
-        app_conf["app_config.yaml<br/>LLM/路径/日志/Streamlit"]
-        scoring_conf["scoring.yaml<br/>权重/阈值/规则"]
+        app_conf["app_config.yaml"]
+        scoring_conf["scoring.yaml"]
     end
 
-    main --> form
-    main --> results
-    main --> supervisor
-    supervisor --> agents_list
+    api --> supervisor
+    supervisor --> graph_builder
+    graph_builder --> agents_list
     agents_list --> base
     agents_list --> settings
     agents_list --> client
     agents_list --> logger
-    policy_agent --> vector_store
-    supervisor --> repository
-    repository --> database
+    agents_list --> tools
+    policy_agent --> indexer
+    supervisor --> database
+    api --> docs_manager
+    docs_manager --> parser
+    docs_manager --> chunker
+    docs_manager --> indexer
     settings --> app_conf
     settings --> scoring_conf
+    react --> api
+    api --> monitor
 ```
 
 ## 2. 类图
@@ -72,77 +85,75 @@ classDiagram
         +load_app_config() dict
         +load_scoring_config() dict
         +get_threshold(agent, rule) float
+        +get_agent_weight(name) float
     }
 
     class BaseAgent {
-        #config dict
-        #llm LLMClient
+        #agent_name str
+        #config_loader ConfigLoader
+        #llm_client LLMClient
         #logger Logger
         +execute(application) AgentOutput
         #_validate_input() bool
         #_apply_rules() dict
-        #_call_llm(score) str|None
-        #_build_output(score, text) AgentOutput
+        #_call_llm(app, rules) str|None
+        #_build_prompt(app, rules) str
+        #_build_output(status, risk, score, ...) AgentOutput
+        #_parse_llm_risk(text) str|None
     }
 
     class DataAgent {
-        +_validate_input() bool
         +_apply_rules() dict
     }
-
     class CreditAgent {
-        +_validate_input() bool
         +_apply_rules() dict
     }
-
     class RiskAgent {
-        +_validate_input() bool
         +_apply_rules() dict
     }
-
     class FraudAgent {
-        +_validate_input() bool
+        +_call_tools(app) dict
         +_apply_rules() dict
     }
-
     class PolicyAgent {
-        +_validate_input() bool
+        +_search_policies(app) list[str]
         +_apply_rules() dict
     }
-
     class DecisionAgent {
-        +_apply_rules() dict
-        +_call_llm(score) None
+        +make_decision(outputs, app) dict
     }
 
-    class SupervisorAgent {
+    class LangGraphSupervisor {
         -agents dict[str, BaseAgent]
-        -task_board dict
-        +run(application) CreditReviewState
-        -_build_graph() StateGraph
-        -_init_task_board() dict
+        -graph StateGraph
+        +run(application) ReviewState
+        +run_stream(application) Generator
     }
 
     class LLMClient {
-        +chat(messages, temp) str
-        +with_retry(messages) str
-    }
-
-    class VectorStore {
-        +add_policies(policies)
-        +search(query, k) list[str]
+        +chat(messages, retry) str
+        +chat_with_usage(messages) dict
     }
 
     class DatabaseManager {
         +init_db()
         +save_application(data) int
-        +save_agent_result(app_id, output)
-        +save_decision(app_id, decision)
+        +save_agent_result(id, name, ...) int
+        +save_decision(id, decision, ...) int
     }
 
-    class Logger {
-        +log_agent_execution(agent, dur, status)
-        +get_recent_logs(n) list
+    class DocManager {
+        +indexer Indexer
+        +upload(filename, path) DocInfo
+        +delete(doc_id) bool
+        +list(page, size) list[DocInfo]
+        +search(query, k) list[SearchResult]
+    }
+
+    class Monitor {
+        +start_review(id) ReviewMetrics
+        +get_stats() dict
+        +get_agent_stats() list
     }
 
     BaseAgent <|-- DataAgent : extends
@@ -150,52 +161,44 @@ classDiagram
     BaseAgent <|-- RiskAgent : extends
     BaseAgent <|-- FraudAgent : extends
     BaseAgent <|-- PolicyAgent : extends
-    BaseAgent <|-- DecisionAgent : extends
-    SupervisorAgent *-- BaseAgent : holds 6 agents
+    LangGraphSupervisor *-- BaseAgent : holds 6 agents
     BaseAgent --> ConfigLoader : reads
     BaseAgent --> LLMClient : calls
     BaseAgent --> Logger : writes
-    PolicyAgent --> VectorStore : RAG search
-    SupervisorAgent --> DatabaseManager : persists
+    FraudAgent --> tools : calls tools
+    PolicyAgent --> DocManager : RAG search
+    LangGraphSupervisor --> DatabaseManager : persists
+    DocManager --> Indexer : vector search
 ```
 
 ## 3. LangGraph 流程图
 
 ```mermaid
-graph LR
-    subgraph "审核流程"
-        START((用户提交表单))
-        START --> SG[SupervisorAgent<br/>_build_graph]
-        SG --> GRAPH[StateGraph.invoke]
+graph TD
+    START((用户提交表单)) --> SG[Supervisor<br/>graph.invoke]
 
-        GRAPH --> DN[data_node<br/>DataAgent.execute]
-        DN --> CN[credit_node<br/>CreditAgent.execute]
-        CN --> RN[risk_node<br/>RiskAgent.execute]
-        RN --> FN[fraud_node<br/>FraudAgent.execute]
-        FN --> PN[policy_node<br/>PolicyAgent.execute<br/>+ RAG检索]
-        PN --> DECN[decision_node<br/>DecisionAgent.execute<br/>纯规则汇总]
-        DECN --> DONE[Supervisor<br/>汇总结果]
+    SG --> FN_parallel[前 4 个 Agent 并行]
+    
+    subgraph "并行执行"
+        DA[data_agent] --> SYNC[synchronizer<br/>全部完成检查]
+        CA[credit_agent] --> SYNC
+        RA[risk_agent] --> SYNC
+        FA[fraud_agent] --> SYNC
     end
 
-    subgraph "条件路由"
-        DIR{{"当前Agent<br/>status=error?"}}
-        DIR -- "是" --> MANUAL["manual_review<br/>跳过后续Agent"]
-        DIR -- "否" --> NEXT["路由到下一个Agent"]
-    end
+    SYNC --> PA[policy_agent<br/>+ RAG 检索]
 
-    subgraph "持久化"
-        DONE --> DB[(SQLite<br/>credit_review.db)]
+    PA --> FRC{fast_reject_check}
+    FRC -->|LTV>100% 或 欺诈≥2 或<br/>政策分≥40 或 ≥2个high| REJ((拒绝))
+    FRC -->|都不满足| DEC[decision_agent<br/>加权评分汇总]
+    DEC --> DONE[返回结果]
+    
+    subgraph "快速拒绝规则"
+        R1[购房 LTV>100%]
+        R2[欺诈发现≥2条]
+        R3[政策评分≥40]
+        R4[≥2个Agent high]
     end
-
-    subgraph "展示"
-        DB --> UI[Streamlit<br/>results.py]
-    end
-
-    DN --> DIR
-    CN --> DIR
-    RN --> DIR
-    FN --> DIR
-    PN --> DIR
 ```
 
 ## 4. 组件交互序列图
@@ -203,59 +206,52 @@ graph LR
 ```mermaid
 sequenceDiagram
     participant User as 用户
-    participant Streamlit as Streamlit UI
-    participant Config as ConfigLoader
-    participant Supervisor as SupervisorAgent
-    participant Agent as 专业Agent(x6)
-    participant RAG as ChromaDB
-    participant LLM as DeepSeek API
+    participant Frontend as React 前端
+    participant API as FastAPI
+    participant Supervisor as LangGraphSupervisor
+    participant Agents as Agent(×6)
+    participant LLM as DeepSeek
     participant DB as SQLite
-    participant Log as Logger
+    participant Chroma as ChromaDB
+    participant Monitor as Monitor
 
     rect rgb(240, 248, 255)
-        Note over User,Log: 应用启动阶段
-        Streamlit->>Config: 加载 app_config.yaml
-        Streamlit->>Config: 加载 scoring.yaml
-        Streamlit->>LLM: 初始化 LLMClient
-        Streamlit->>DB: init_db() 建表
-        Streamlit->>RAG: 初始化 VectorStore
-        Streamlit->>Supervisor: 实例化 6 个 Agent
+        Note over User,Monitor: 应用启动
+        API->>DB: init_db() 建表
+        API->>Supervisor: 创建 6 个 Agent
     end
 
     rect rgb(255, 248, 240)
-        Note over User,Log: 一次审核请求
-        User->>Streamlit: 填写贷款申请表
-        Streamlit->>DB: save_application() -> id
-        Streamlit->>Supervisor: run(application)
-        Supervisor->>Supervisor: _build_graph()
+        Note over User,Monitor: 提交审核
+        User->>Frontend: 填写表单
+        Frontend->>API: POST /review/stream (SSE)
+        API->>DB: save_application()
+        API->>Supervisor: run(application)
         Supervisor->>Supervisor: graph.invoke(state)
-
-        loop 每个 Agent
-            Supervisor->>Agent: agent.execute(app)
-            Agent->>Agent: _validate_input()
-            Agent->>Agent: _apply_rules()
-            alt 需要 LLM
-                Agent->>LLM: _call_llm(score_data)
-                LLM-->>Agent: narrative text
-            else DecisionAgent
-                Agent->>Agent: 跳过 LLM，纯规则汇总
-            end
-            Agent->>Agent: _build_output()
-            Agent->>DB: save_agent_result()
-            Agent->>Log: 记录执行轨迹
-            Agent-->>Supervisor: AgentOutput
+        
+        par 并行执行
+            Supervisor->>DataAgent: execute()
+            Supervisor->>CreditAgent: execute()
+            Supervisor->>RiskAgent: execute()
+            Supervisor->>FraudAgent: execute()
         end
 
-        Supervisor->>Supervisor: 加权评分
-        Supervisor->>Supervisor: 生成最终决策
-        Supervisor->>DB: save_decision()
-        Supervisor-->>Streamlit: CreditReviewState
-    end
+        FraudAgent->>FraudAgent: _call_tools() 黑名单查询
+        Supervisor->>PolicyAgent: execute()
+        PolicyAgent->>Chroma: 检索政策文档
+        Chroma-->>PolicyAgent: top-3 结果
+        PolicyAgent->>LLM: 政策合规分析
+        LLM-->>PolicyAgent: 分析结果
 
-    rect rgb(240, 255, 240)
-        Note over User,Log: 结果展示
-        Streamlit->>User: 显示各 Agent 评分卡片
-        Streamlit->>User: 显示最终决策结果
-        Streamlit->>User: 人工审核提示(如需要)
+        Supervisor->>DecisionAgent: make_decision()
+        DecisionAgent->>DecisionAgent: 加权评分
+        DecisionAgent-->>Supervisor: 决策结果
+
+        Supervisor->>DB: save_agent_result() ×6
+        Supervisor->>DB: save_decision()
+        Supervisor->>Monitor: 记录 Token/耗时
+
+        API-->>Frontend: SSE 逐个推送 Agent 结果
+        Frontend-->>User: 实时显示 Agent 卡片
     end
 ```

@@ -1,57 +1,48 @@
+%% 多智能体信贷审核平台 — 组件交互序列图
 sequenceDiagram
     participant User as 用户
-    participant Streamlit as Streamlit UI
-    participant Config as ConfigLoader
-    participant Supervisor as SupervisorAgent
-    participant Agent as 专业Agent(x6)
-    participant RAG as ChromaDB
-    participant LLM as DeepSeek API
+    participant FE as React 前端
+    participant API as FastAPI
+    participant Sup as LangGraphSupervisor
+    participant Agent as Agent(×6)
+    participant LLM as DeepSeek
     participant DB as SQLite
-    participant Log as Logger
+    participant Chroma as ChromaDB
 
     rect rgb(240, 248, 255)
-        Note over User,Log: 应用启动阶段
-        Streamlit->>Config: 加载 app_config.yaml
-        Streamlit->>Config: 加载 scoring.yaml
-        Streamlit->>LLM: 初始化 LLMClient
-        Streamlit->>DB: init_db() 建表
-        Streamlit->>RAG: 初始化 VectorStore
-        Streamlit->>Supervisor: 实例化 6 个 Agent
+        Note over User,Chroma: 启动阶段
+        API->>DB: init_db() 建表
+        API->>Sup: 创建 6 个 Agent
     end
 
     rect rgb(255, 248, 240)
-        Note over User,Log: 一次审核请求
-        User->>Streamlit: 填写贷款申请表
-        Streamlit->>DB: save_application() -> id
-        Streamlit->>Supervisor: run(application)
-        Supervisor->>Supervisor: _build_graph()
-        Supervisor->>Supervisor: graph.invoke(state)
+        Note over User,Chroma: 一次审核请求
+        User->>FE: 填写表单
+        FE->>API: POST /review/stream
+        API->>DB: save_application()
+        API->>Sup: run(application)
+        Sup->>Sup: graph.invoke(state)
 
-        loop 每个 Agent
-            Supervisor->>Agent: agent.execute(app)
-            Agent->>Agent: _validate_input()
-            Agent->>Agent: _apply_rules()
-            alt 需要 LLM
-                Agent->>LLM: _call_llm(score_data)
-                LLM-->>Agent: narrative text
-            else DecisionAgent
-                Agent->>Agent: 跳过 LLM，纯规则汇总
-            end
-            Agent->>Agent: _build_output()
-            Agent->>DB: save_agent_result()
-            Agent->>Log: 记录执行轨迹
-            Agent-->>Supervisor: AgentOutput
+        par 并行执行 4 个 Agent
+            Sup->>DataAgent: execute()
+            Sup->>CreditAgent: execute()
+            Sup->>RiskAgent: execute()
+            Sup->>FraudAgent: execute()
         end
 
-        Supervisor->>Supervisor: 加权评分
-        Supervisor->>Supervisor: 生成最终决策
-        Supervisor->>DB: save_decision()
-        Supervisor-->>Streamlit: CreditReviewState
-    end
+        FraudAgent->>FraudAgent: _call_tools()
+        Sup->>PolicyAgent: execute()
+        PolicyAgent->>Chroma: search(政策文档)
+        Chroma-->>PolicyAgent: top-3 结果
+        PolicyAgent->>LLM: 合规分析
+        LLM-->>PolicyAgent: 分析文本
 
-    rect rgb(240, 255, 240)
-        Note over User,Log: 结果展示
-        Streamlit->>User: 显示各 Agent 评分卡片
-        Streamlit->>User: 显示最终决策结果
-        Streamlit->>User: 人工审核提示(如需要)
+        Sup->>DecisionAgent: make_decision()
+        DecisionAgent->>DecisionAgent: 加权评分
+        DecisionAgent-->>Sup: decision
+
+        Sup->>DB: save_agent_result()
+        Sup->>DB: save_decision()
+        API-->>FE: SSE 逐个推送
+        FE-->>User: 实时 Agent 卡片
     end

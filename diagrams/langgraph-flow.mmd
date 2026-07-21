@@ -1,35 +1,22 @@
-graph LR
-    subgraph "审核流程"
-        START((用户提交表单))
-        START --> SG[SupervisorAgent<br/>_build_graph]
-        SG --> GRAPH[StateGraph.invoke]
+%% 多智能体信贷审核平台 — LangGraph 流程图
+graph TD
+    START((提交表单)) --> SG[Supervisor graph.invoke]
 
-        GRAPH --> DN[data_node<br/>DataAgent.execute]
-        DN --> CN[credit_node<br/>CreditAgent.execute]
-        CN --> RN[risk_node<br/>RiskAgent.execute]
-        RN --> FN[fraud_node<br/>FraudAgent.execute]
-        FN --> PN[policy_node<br/>PolicyAgent.execute<br/>+ RAG检索]
-        PN --> DECN[decision_node<br/>DecisionAgent.execute<br/>纯规则汇总]
-        DECN --> DONE[Supervisor<br/>汇总结果]
+    SG --> PAR[并行扇出到4个Agent]
+
+    subgraph "并行阶段"
+        DA[data_agent] --> SYNC[synchronizer<br/>等待全部完成]
+        CA[credit_agent] --> SYNC
+        RA[risk_agent] --> SYNC
+        FA[fraud_agent] --> SYNC
     end
 
-    subgraph "条件路由"
-        DIR{{"当前Agent<br/>status=error?"}}
-        DIR -- "是" --> MANUAL["manual_review<br/>跳过后续Agent"]
-        DIR -- "否" --> NEXT["路由到下一个Agent"]
-    end
+    SYNC --> PA[policy_agent<br/>RAG 检索政策]
+    PA --> FC[fast_reject_check]
 
-    subgraph "持久化"
-        DONE --> DB[(SQLite<br/>credit_review.db)]
-    end
-
-    subgraph "展示"
-        DB --> UI[Streamlit<br/>results.py]
-    end
-
-    %% 路由细节
-    DN --> DIR
-    CN --> DIR
-    RN --> DIR
-    FN --> DIR
-    PN --> DIR
+    FC -->|购房LTV>100%| END1((END))
+    FC -->|欺诈发现≥2条| END1
+    FC -->|政策分≥40| END1
+    FC -->|≥2个Agent high| END1
+    FC -->|都不满足| DEC[decision_agent<br/>加权评分]
+    DEC --> DONE((返回决策))

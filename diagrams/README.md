@@ -1,20 +1,13 @@
 # 架构图
 
-| 文件 | 说明 | 预览方式 |
-|------|------|---------|
-| [module-architecture.mmd](module-architecture.mmd) | 模块架构图 - 8 个模块的 package 依赖关系 | VS Code 安装 "Markdown Preview Mermaid Support" 扩展，或上传到 [mermaid.live](https://mermaid.live) |
-| [class-diagram.mmd](class-diagram.mmd) | 类图 - BaseAgent 继承体系 + SupervisorAgent 组合关系 | 同上 |
-| [langgraph-flow.mmd](langgraph-flow.mmd) | LangGraph 流程图 - 6 个 Agent 节点 + 条件路由 | 同上 |
-| [component-interaction.mmd](component-interaction.mmd) | 序列图 - 启动生命周期 + 一次审核请求的完整调用链 | 同上 |
+本目录包含多智能体信贷审核平台的架构图（Mermaid 格式）。
 
-## 渲染说明
+| 文件 | 说明 |
+|------|------|
+| `ARCHITECTURE.md` | 完整架构总览（模块 + 类 + 流程图 + 序列图） |
+| `module-architecture.mmd` | 模块架构图 |
+| `class-diagram.mmd` | 类图 |
+| `langgraph-flow.mmd` | LangGraph 审核流程 |
+| `component-interaction.mmd` | 组件交互序列图 |
 
-需要在本地渲染为 SVG/PNG 的话，需先安装 Bun：
-
-```bash
-BUN_VERSION="1.3.10"
-curl -fsSL https://bun.sh/install | bash
-cd ~/.claude/skills/gstack && bun install && bun run build
-```
-
-然后重新运行 `/gstack-diagram` 即可。
+**技术栈：** Python 3.11+, FastAPI, React 19, LangGraph, ChromaDB, DeepSeek API, SQLite

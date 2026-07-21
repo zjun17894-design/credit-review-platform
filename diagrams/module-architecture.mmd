@@ -1,60 +1,69 @@
+%% 多智能体信贷审核平台 — 模块架构图
 graph TD
-    subgraph "src/ - 应用源码"
-        main["main.py<br/>Streamlit 入口"]
+    subgraph "src/ - 后端"
+        api["api.py<br/>FastAPI"]
+
+        subgraph "agents/"
+            base["base.py"]
+            graph_builder["graph_builder.py"]
+            supervisor["supervisor.py"]
+            data["data_agent.py"]
+            credit["credit_agent.py"]
+            risk["risk_agent.py"]
+            fraud["fraud_agent.py"]
+            policy["policy_agent.py"]
+            decision["decision_agent.py"]
+        end
 
         subgraph "config/"
-            settings["settings.py<br/>ConfigLoader"]
-        end
-
-        subgraph "models/"
-            schemas["schemas.py<br/>LoanApplication<br/>AgentOutput<br/>CreditReviewState"]
-        end
-
-        subgraph "agents/ - Agent 层"
-            base["base.py<br/>BaseAgent(abstract)"]
-            supervisor["supervisor.py<br/>SupervisorAgent"]
-            agents_list["data_agent.py<br/>credit_agent.py<br/>risk_agent.py<br/>fraud_agent.py<br/>policy_agent.py<br/>decision_agent.py"]
-        end
-
-        subgraph "rag/"
-            vector_store["vector_store.py<br/>ChromaDB封装"]
+            settings["settings.py"]
         end
 
         subgraph "db/"
-            database["database.py<br/>SQLite连接/建表"]
-            repository["repository.py<br/>CRUD操作"]
+            database["database.py"]
+        end
+
+        subgraph "docs/ - 文档处理"
+            parser["parser.py"]
+            chunker["chunker.py"]
+            indexer["indexer.py"]
         end
 
         subgraph "llm/"
-            client["client.py<br/>DeepSeek API调用"]
+            client["client.py"]
         end
 
-        subgraph "logging/"
-            logger["logger.py<br/>Loguru配置+轨迹"]
+        subgraph "models/"
+            schemas["schemas.py"]
+            docs_model["docs.py"]
         end
 
-        subgraph "ui/"
-            form["form.py<br/>贷款表单组件"]
-            results["results.py<br/>结果展示组件"]
+        subgraph "其他"
+            docs_manager["docs_manager.py"]
+            monitor["monitor.py"]
+            tools["tools.py"]
+            logger["logger.py"]
         end
     end
 
-    subgraph "config/"
-        app_conf["app_config.yaml<br/>LLM/路径/日志/Streamlit"]
-        scoring_conf["scoring.yaml<br/>权重/阈值/规则"]
+    subgraph "frontend/ - React"
+        fe["App.jsx"]
+        components["components/"]
+        pages["pages/"]
     end
 
-    %% 依赖关系
-    main --> form
-    main --> results
-    main --> supervisor
-    supervisor --> agents_list
-    agents_list --> base
-    agents_list --> settings
-    agents_list --> client
-    agents_list --> logger
-    policy_agent --> vector_store
-    supervisor --> repository
-    repository --> database
-    settings --> app_conf
-    settings --> scoring_conf
+    subgraph "配置"
+        app_yaml["app_config.yaml"]
+        scoring_yaml["scoring.yaml"]
+    end
+
+    api --> supervisor
+    api --> docs_manager
+    api --> monitor
+    supervisor --> graph_builder
+    graph_builder --> data & credit & risk & fraud & policy & decision
+    policy --> docs_manager
+    fraud --> tools
+    settings --> app_yaml & scoring_yaml
+    docs_manager --> parser & chunker & indexer
+    fe --> api
