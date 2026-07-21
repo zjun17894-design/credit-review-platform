@@ -100,9 +100,10 @@ export default function ReviewPage() {
                 </select>
               ) : (
                 <input
+                  type={["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"].includes(f.k) ? "number" : "text"}
                   className="w-full mt-1 px-3 py-2 bg-[#f5f5f7] rounded-xl text-sm font-medium text-[#1d1d1f] border-0 outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all"
                   value={form[f.k] ?? ""}
-                  onChange={(e) => { const numFields = ["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"]; update(f.k, numFields.includes(f.k) ? Number(e.target.value) : e.target.value); }}
+                  onChange={(e) => { const numFields = ["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"]; update(f.k, numFields.includes(f.k) ? Number(e.target.value.replace(/,/g,"")) : e.target.value); }}
                 />
               )}
             </div>
