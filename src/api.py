@@ -88,7 +88,6 @@ async def startup():
     config_loader = ConfigLoader()
     app_config = config_loader.load_app_config()
     llm_client = LLMClient.from_config(app_config.get("llm", {}))
-    # 耗时初始化放到线程池，不阻塞启动
     loop = asyncio.get_event_loop()
     supervisor = await loop.run_in_executor(
         None, lambda: LangGraphSupervisor(llm_client=llm_client)
@@ -100,7 +99,6 @@ async def startup():
 @app.get("/")
 async def root():
     return {"service": "AI 信贷审核系统", "version": "0.2.0", "status": "async"}
-
 
 
 @app.get("/check-id/{id_number}")
@@ -116,7 +114,7 @@ async def check_id_number(id_number: str):
             conn.close()
             return {"exists": count > 0, "count": count}
         except Exception as e:
-            stats["error"] = str(e)
+            pass
     return {"exists": False, "count": 0}
 
 
@@ -130,7 +128,6 @@ async def review_application(req: LoanRequest):
     application = req.model_dump()
     review_id = str(uuid.uuid4())[:8]
 
-    # 启动监控
     metrics = monitor.start_review(review_id)
     metrics.set_applicant(application.get("applicant_name", ""))
 
@@ -168,34 +165,23 @@ async def review_application(req: LoanRequest):
 
 @app.post("/review/stream")
 async def review_application_stream(req: LoanRequest):
-    """提交贷款申请，流式返回每个 Agent 的完成事件（SSE）"""
-    import threading
-
+    """提交贷款申请，流式返回每个 Agent 的完成事件（先收集结果再逐个推送）"""
     if supervisor is None:
         raise HTTPException(status_code=503, detail="服务未初始化")
 
     application = req.model_dump()
+    result = supervisor.run(application)
 
     async def event_stream():
-        loop = asyncio.get_event_loop()
-        queue = asyncio.Queue()
-
-        def _run():
-            try:
-                for event in supervisor.run_stream(application):
-                    asyncio.run_coroutine_threadsafe(queue.put(event), loop)
-            finally:
-                asyncio.run_coroutine_threadsafe(queue.put(None), loop)
-
-        threading.Thread(target=_run, daemon=True).start()
-
-        while True:
-            event = await queue.get()
-            if event is None:
-                break
-            if event.get("node") == "__end__":
-                metrics.finish(event.get("result", {}).get("final_decision", "manual_review"))
-            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        pairs = [("data_agent","data_result"),("credit_agent","credit_result"),
+                 ("risk_agent","risk_result"),("fraud_agent","fraud_result"),
+                 ("policy_agent","policy_result")]
+        for node, key in pairs:
+            if result.get(key):
+                yield f"data: {json.dumps({'node': node, 'result': result[key]}, ensure_ascii=False)}\n\n"
+            await asyncio.sleep(0.1)
+        dec = result.get("final_decision", "manual_review")
+        yield f"data: {json.dumps({'node': '__end__', 'result': {'final_decision': dec}}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         event_stream(),
@@ -210,7 +196,6 @@ async def chat(req: ChatRequest):
     if llm_client is None:
         raise HTTPException(status_code=503, detail="LLM 未初始化")
 
-    # 使用 DocManager 检索
     from src.credit_review.docs_manager import doc_manager
     loop = asyncio.get_event_loop()
     results = await loop.run_in_executor(None, doc_manager.search, req.question, 3)
@@ -257,8 +242,8 @@ async def get_reviews():
                 duration = ar["d"] if ar["d"] else 0
                 reviews.append({"id": r["id"], "applicant": r["applicant_name"], "decision": r["decision"], "timestamp": r["created_at"], "total_tokens": tokens, "total_duration_ms": duration})
             conn.close()
-        except Exception as e:
-            stats["error"] = str(e)
+        except Exception:
+            pass
     for rev in reviews:
         m = monitor.get_review(str(rev["id"]))
         if m and m.decision:
@@ -266,6 +251,48 @@ async def get_reviews():
             rev["total_tokens"] = d.get("total_tokens", rev["total_tokens"])
             rev["total_duration_ms"] = d.get("total_duration_ms", 0)
     return {"reviews": reviews}
+
+
+# ---------- 监控 ----------
+
+
+@app.get("/monitor")
+async def get_monitor():
+    """获取所有审核的汇总统计（从 SQLite）"""
+    import sqlite3
+    db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
+    stats = {"total_reviews": 0, "total_tokens": 0, "avg_tokens": 0, "total_cost": 0, "avg_duration_ms": 0, "decision_distribution": {}}
+    if os.path.exists(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            cur = conn.execute("SELECT COUNT(*) as c FROM review_decisions")
+            total = cur.fetchone()["c"]
+            cur = conn.execute("SELECT decision, COUNT(*) as c FROM review_decisions GROUP BY decision")
+            dist = {r["decision"]: r["c"] for r in cur.fetchall()}
+            cur = conn.execute("SELECT SUM(LENGTH(COALESCE(ar.summary,''))) as t FROM agent_results ar JOIN review_decisions d ON d.application_id = ar.application_id")
+            row = cur.fetchone()
+            tokens = row["t"] or 0
+            cur2 = conn.execute("SELECT AVG(duration_ms) FROM agent_results WHERE duration_ms > 0")
+            avg_dur = cur2.fetchone()[0] or 0
+            conn.close()
+            avg_tok = round(tokens / total, 0) if total > 0 else 0
+            stats = {"total_reviews": total, "total_tokens": tokens, "avg_tokens": avg_tok, "total_cost": round(tokens * 0.0000005, 4), "avg_duration_ms": round(avg_dur, 1), "decision_distribution": dist}
+        except Exception:
+            pass
+    return stats
+
+
+@app.get("/monitor/agents")
+async def get_agent_stats():
+    """按 Agent 维度汇总统计"""
+    from src.credit_review.monitor import monitor as mon
+    return mon.get_agent_stats()
+
+
+@app.get("/monitor/reviews")
+async def get_reviews():
+    return {"reviews": []}
 
 
 # ---------- 文档管理 ----------
@@ -292,32 +319,6 @@ async def upload_doc(file: UploadFile = File(...)):
         info = await loop.run_in_executor(None, doc_manager.upload, file.filename, tmp_path)
         return UploadResponse(doc_id=info.id, filename=info.filename,
                               chunk_count=info.chunk_count, message="上传成功")
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    finally:
-        os.unlink(tmp_path)
-
-
-@app.put("/docs/{doc_id}", response_model=UploadResponse)
-async def update_doc(doc_id: str, file: UploadFile = File(...)):
-    """更新文档（删旧 + 重新上传）"""
-    if file.filename is None:
-        raise HTTPException(400, "文件名不能为空")
-    ext = os.path.splitext(file.filename)[1].lower()
-
-    import tempfile
-    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-        content = await file.read()
-        tmp.write(content)
-        tmp_path = tmp.name
-
-    try:
-        loop = asyncio.get_event_loop()
-        info = await loop.run_in_executor(None, doc_manager.update, doc_id, file.filename, tmp_path)
-        if info is None:
-            raise HTTPException(404, "文档不存在")
-        return UploadResponse(doc_id=info.id, filename=info.filename,
-                              chunk_count=info.chunk_count, message="更新成功")
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -370,47 +371,3 @@ async def get_doc(doc_id: str):
     if not info:
         raise HTTPException(404, "文档不存在")
     return info
-
-
-# ---------- 监控仪表盘 ----------
-
-@app.get("/monitor")
-async def get_monitor():
-    """获取所有审核的汇总统计（从 SQLite）"""
-    import sqlite3
-    db_path = os.path.join(os.path.dirname(__file__), "..", "data", "credit_review.db")
-    stats = {"total_reviews": 0, "total_tokens": 0, "avg_tokens": 0, "total_cost": 0, "avg_duration_ms": 0, "decision_distribution": {}}
-    if os.path.exists(db_path):
-        try:
-            conn = sqlite3.connect(db_path)
-            conn.row_factory = sqlite3.Row
-            cur = conn.execute("SELECT COUNT(*) as c FROM review_decisions")
-            total = cur.fetchone()["c"]
-            cur = conn.execute("SELECT decision, COUNT(*) as c FROM review_decisions GROUP BY decision")
-            dist = {r["decision"]: r["c"] for r in cur.fetchall()}
-            cur = conn.execute("SELECT SUM(LENGTH(COALESCE(ar.summary,''))) as t FROM agent_results ar JOIN review_decisions d ON d.application_id = ar.application_id")
-            row = cur.fetchone()
-            tokens = row["t"] or 0
-            cur2 = conn.execute("SELECT AVG(duration_ms) FROM agent_results WHERE duration_ms > 0")
-            avg_dur = cur2.fetchone()[0] or 0
-            conn.close()
-            avg_tok = round(tokens / total, 0) if total > 0 else 0
-            stats = {"total_reviews": total, "total_tokens": tokens, "avg_tokens": avg_tok, "total_cost": round(tokens * 0.0000005, 4), "avg_duration_ms": round(avg_dur, 1), "decision_distribution": dist}
-        except Exception as e:
-            stats["error"] = str(e)
-    return stats
-
-
-@app.get("/monitor/agents")
-async def get_agent_stats():
-    """按 Agent 维度汇总统计"""
-    return monitor.get_agent_stats()
-
-
-@app.get("/monitor/reviews")
-async def get_reviews():
-    """返回最近 50 次审核的明细"""
-    reviews = [r.to_dict() for r in list(monitor._reviews.values())[-50:]]
-    return {"reviews": reviews[::-1]}
-
-

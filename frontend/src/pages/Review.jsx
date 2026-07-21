@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { submitReviewStream } from "../api.js";
 
 const AGENTS = ["data_agent","credit_agent","risk_agent","fraud_agent","policy_agent","decision_agent"];
 const LABELS = ["申请资料","征信分析","风险评估","反欺诈","贷款政策","审批决策"];
@@ -40,33 +41,18 @@ export default function ReviewPage() {
     setProgress(AGENTS.map(()=>0));
 
     try {
-      const res = await fetch('http://localhost:8000/review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        const msg = err.detail ? (typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail)) : '请求失败';
-        alert('数据校验失败: ' + msg);
-        setRunning(false);
-        return;
-      }
-      const result = await res.json();
-      
-      AGENTS.forEach((name) => {
-        const key = name.replace('_agent', '_result');
-        if (result[key]) {
-          setResults(r => [...r, { node: name, result: result[key] }]);
+      await submitReviewStream(form, (ev) => {
+        if (ev.node === '__end__') {
+          setDecision(ev.result?.final_decision || 'manual_review');
+          setRunning(false);
+          return;
         }
-        const idx = AGENTS.indexOf(name);
-        if (idx >= 0) {
-          setProgress(p => { const n = [...p]; n[idx] = 100; return n; });
+        setResults(r => [...r, ev]);
+        const i = AGENTS.indexOf(ev.node);
+        if (i >= 0) {
+          setProgress(p => { const n = [...p]; n[i] = 100; return n; });
         }
       });
-      
-      setDecision(result.final_decision || 'manual_review');
-      setRunning(false);
     } catch(e) {
       console.error('Review failed:', e);
       setRunning(false);
