@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { submitReviewStream } from "../api.js";
 
 const AGENTS = ["data_agent","credit_agent","risk_agent","fraud_agent","policy_agent","decision_agent"];
 const LABELS = ["申请资料","征信分析","风险评估","反欺诈","贷款政策","审批决策"];
@@ -40,27 +39,38 @@ export default function ReviewPage() {
     setDecision(null);
     setProgress(AGENTS.map(()=>0));
 
-    await submitReviewStream(form, (ev) => {
-      if (ev.node === "__reset__") {
-        setResults([]);
-        setProgress(AGENTS.map(()=>0));
-        return;
-      }
-      if (ev.node === "__end__") {
-        setDecision(ev.result?.final_decision || "manual_review");
+    try {
+      const res = await fetch('http://localhost:8000/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        const msg = err.detail ? (typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail)) : '请求失败';
+        alert('数据校验失败: ' + msg);
         setRunning(false);
         return;
       }
-      setResults(r => [...r, ev]);
-      const i = AGENTS.indexOf(ev.node);
-      if (i >= 0) {
-        setProgress(p => {
-          const n = [...p];
-          n[i] = 100;
-          return n;
-        });
-      }
-    });
+      const result = await res.json();
+      
+      AGENTS.forEach((name) => {
+        const key = name.replace('_agent', '_result');
+        if (result[key]) {
+          setResults(r => [...r, { node: name, result: result[key] }]);
+        }
+        const idx = AGENTS.indexOf(name);
+        if (idx >= 0) {
+          setProgress(p => { const n = [...p]; n[idx] = 100; return n; });
+        }
+      });
+      
+      setDecision(result.final_decision || 'manual_review');
+      setRunning(false);
+    } catch(e) {
+      console.error('Review failed:', e);
+      setRunning(false);
+    }
   };
 
   const fillPreset = (key) => {
@@ -101,6 +111,8 @@ export default function ReviewPage() {
               ) : (
                 <input
                   type={["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"].includes(f.k) ? "number" : "text"}
+                  min={["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"].includes(f.k) ? (f.k === "age" ? 18 : f.k === "credit_score" ? 300 : 0) : undefined}
+                  max={["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"].includes(f.k) ? (f.k === "age" ? 70 : f.k === "credit_score" ? 850 : f.k === "work_years" ? 50 : 999999999) : undefined}
                   className="w-full mt-1 px-3 py-2 bg-[#f5f5f7] rounded-xl text-sm font-medium text-[#1d1d1f] border-0 outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all"
                   value={form[f.k] ?? ""}
                   onChange={(e) => { const numFields = ["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"]; update(f.k, numFields.includes(f.k) ? Number(e.target.value.replace(/,/g,"")) : e.target.value); }}
