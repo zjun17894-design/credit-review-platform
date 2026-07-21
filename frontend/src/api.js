@@ -67,24 +67,24 @@ export async function getHistory() {
 }
 
 export async function getDocs() {
-  const r = await fetch(`${API}/docs`);
+  const r = await fetch(`${API}/documents`);
   return r.json();
 }
 
 export async function uploadDoc(file) {
   const f = new FormData();
   f.append("file", file);
-  const r = await fetch(`${API}/docs/upload`, { method: "POST", body: f });
+  const r = await fetch(`${API}/documents/upload`, { method: "POST", body: f });
   return r.json();
 }
 
 export async function deleteDoc(id) {
-  const r = await fetch(`${API}/docs/${id}`, { method: "DELETE" });
+  const r = await fetch(`${API}/documents/${id}`, { method: "DELETE" });
   return r.json();
 }
 
 export async function searchDocs(query) {
-  const r = await fetch(`${API}/docs/search`, {
+  const r = await fetch(`${API}/documents/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query, k: 3 }),

@@ -271,7 +271,7 @@ async def get_reviews():
 # ---------- 文档管理 ----------
 
 
-@app.post("/docs/upload", response_model=UploadResponse)
+@app.post("/documents/upload", response_model=UploadResponse)
 async def upload_doc(file: UploadFile = File(...)):
     """上传文档并入库。支持 PDF/Word/TXT/MD/图片"""
     if file.filename is None:
@@ -324,7 +324,7 @@ async def update_doc(doc_id: str, file: UploadFile = File(...)):
         os.unlink(tmp_path)
 
 
-@app.delete("/docs/{doc_id}")
+@app.delete("/documents/{doc_id}")
 async def delete_doc(doc_id: str):
     """删除文档"""
     loop = asyncio.get_event_loop()
@@ -334,20 +334,20 @@ async def delete_doc(doc_id: str):
     return {"message": "删除成功", "doc_id": doc_id}
 
 
-@app.get("/docs/stats")
+@app.get("/documents/stats")
 async def doc_stats():
     """索引统计"""
     return doc_manager.stats()
 
 
-@app.get("/docs")
+@app.get("/documents")
 async def list_docs(page: int = 1, size: int = 20):
     """文档列表"""
     docs = doc_manager.list(page, size)
     return {"docs": [d.dict() for d in docs], "page": page, "size": size}
 
 
-@app.post("/docs/search")
+@app.post("/documents/search")
 async def search_docs(data: dict):
     """检索测试：输入查询，返回 top-k 结果"""
     query = data.get("query", "")
@@ -356,14 +356,14 @@ async def search_docs(data: dict):
     return {"results": [r.dict() for r in results]}
 
 
-@app.post("/docs/reindex")
+@app.post("/documents/reindex")
 async def reindex():
     """重建 HNSW 索引"""
     result = doc_manager.reindex()
     return {"message": "重建完成", **result}
 
 
-@app.get("/docs/{doc_id}")
+@app.get("/documents/{doc_id}")
 async def get_doc(doc_id: str):
     """文档详情"""
     info = doc_manager.get(doc_id)
