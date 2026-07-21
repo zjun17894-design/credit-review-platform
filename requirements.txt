@@ -2,33 +2,35 @@
 # 多智能体个人信贷审核平台 — Python 依赖
 # ============================================================
 # Python 3.11+
-# 版本参考 pythonProject17 已验证的环境
 
 # --- Web Framework ---
-# FastAPI (替换 Streamlit)
-# fastapi>=0.115.0
-# uvicorn>=0.34.0
+fastapi>=0.115.0
+uvicorn>=0.34.0
 
 # --- LangGraph / Agent Orchestration ---
 langgraph==0.2.60
-langchain-core>=0.3.29,<0.4.0
 
-# --- LLM (DeepSeek / OpenAI-compatible) ---
-openai==1.58.1
+# --- LLM ---
+openai>=1.58.0
 
 # --- Vector DB (RAG) ---
 chromadb>=1.5.0
 sentence-transformers>=3.0.0
 
+# --- File Parsing ---
+PyMuPDF>=1.25.0
+python-docx>=1.1.0
+pytesseract>=0.3.0
+pillow>=10.0.0
+chardet>=5.0.0
+
+# --- Config ---
+pyyaml>=6.0
+python-dotenv>=1.0.0
+
 # --- Data Validation ---
-pydantic==2.10.4
-pydantic-settings==2.7.0
+pydantic>=2.10.0
 
 # --- Utilities ---
-python-dotenv==1.0.1
-httpx==0.28.1
 loguru>=0.7.0
-
-# --- Testing ---
-pytest==8.3.4
-pytest-asyncio==0.25.0
+httpx>=0.28.0

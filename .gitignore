@@ -23,9 +23,16 @@ env/
 *.egg
 
 # 运行时数据
-data/credit_review.db
+data/credit_review.db*
 data/test_*
 data/policy_vectors/
+
+data/reviews.json
+
+# 前端
+node_modules/
+dist/
+.vite/
 
 # 日志
 logs/
