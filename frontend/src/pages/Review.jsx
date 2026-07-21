@@ -26,7 +26,7 @@ export default function ReviewPage() {
     // 检查身份证是否已使用
     if (form.id_number && form.id_number.length >= 15) {
       try {
-        const r = await fetch("http://localhost:8001/check-id/" + form.id_number);
+        const r = await fetch("http://localhost:8000/check-id/" + form.id_number);
         const d = await r.json();
         if (d.exists) {
           alert("该身份证号（" + form.id_number + "）已提交过审核，每个身份证只能提交一次");
@@ -85,8 +85,8 @@ export default function ReviewPage() {
             { label: "工作年限", k: "work_years" },
             { label: "年收入（元）", k: "annual_income", col: 2 },
             { label: "贷款金额（元）", k: "loan_amount", col: 2 },
-            { label: "贷款用途", k: "loan_purpose" },
-            { label: "就业状态", k: "employment_status" },
+            { label: "贷款用途", k: "loan_purpose", options: ["购房","购车","消费","教育"] },
+            { label: "就业状态", k: "employment_status", options: ["受雇","自雇","退休","无业"] },
             { label: "信用分数", k: "credit_score" },
             { label: "首付金额", k: "down_payment" },
             { label: "现有负债（元）", k: "existing_debt", col: 2 },
@@ -94,11 +94,17 @@ export default function ReviewPage() {
           ].map((f) => (
             <div key={f.k} className={f.col ? "col-span-2" : ""}>
               <label className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">{f.label}</label>
-              <input
-                className="w-full mt-1 px-3 py-2 bg-[#f5f5f7] rounded-xl text-sm font-medium text-[#1d1d1f] border-0 outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all"
-                value={form[f.k] ?? ""}
-                onChange={(e) => update(f.k, f.k === "age" || f.k === "work_years" || f.k === "credit_score" ? Number(e.target.value) : e.target.value)}
-              />
+              {f.options ? (
+                <select className="w-full mt-1 px-3 py-2.5 bg-[#f5f5f7] rounded-xl text-sm font-medium text-[#1d1d1f] border-0 outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all" value={form[f.k] ?? ""} onChange={e => update(f.k, e.target.value)}>
+                  {f.options.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  className="w-full mt-1 px-3 py-2 bg-[#f5f5f7] rounded-xl text-sm font-medium text-[#1d1d1f] border-0 outline-none focus:ring-2 focus:ring-[#007AFF]/20 transition-all"
+                  value={form[f.k] ?? ""}
+                  onChange={(e) => { const numFields = ["age","work_years","credit_score","annual_income","loan_amount","existing_debt","down_payment"]; update(f.k, numFields.includes(f.k) ? Number(e.target.value) : e.target.value); }}
+                />
+              )}
             </div>
           ))}
         </div>
