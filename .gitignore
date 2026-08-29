@@ -43,3 +43,13 @@ logs/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 不上传的本地项目文档
+CLAUDE.md
+DESIGN.md
+
+# 临时测试文件
+test.txt
+
+# 面试准备个人文档
+面试准备-*.md
